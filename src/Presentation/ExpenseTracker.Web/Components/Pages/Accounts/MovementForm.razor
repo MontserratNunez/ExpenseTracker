@@ -1,0 +1,260 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject AccountMovementService Movements
+@inject IDateProvider DateProvider
+
+@* Deposit, withdraw or transfer. It always asks where the money comes from or goes to, so a cash withdrawal is
+   never recorded as an expense. *@
+<AppModal IsOpen="Visible" Title="@Title" OnClose="OnCancel">
+    <ChildContent>
+        <ErrorAlert Message="@error" />
+
+        @if (Mode != MovementMode.Transfer)
+        {
+            <fieldset class="movement-choice">
+                <legend>@(Mode == MovementMode.Deposit ? "¿De dónde viene el dinero?" : "¿A dónde va el dinero?")</legend>
+                <label>
+                    <input type="radio" name="movement-choice" checked="@(!isAdjustment)" @onchange="() => SetChoice(false)" />
+                    @(Mode == MovementMode.Deposit ? "De otra cuenta mía" : "A otra cuenta o a efectivo (cajero)")
+                </label>
+                <label>
+                    <input type="radio" name="movement-choice" checked="@isAdjustment" @onchange="() => SetChoice(true)" />
+                    @(Mode == MovementMode.Deposit ? "Dinero que ya tenía y no estaba registrado" : "Corrección del saldo")
+                </label>
+            </fieldset>
+        }
+
+        @if (!isAdjustment)
+        {
+            @if (Mode == MovementMode.Transfer)
+            {
+                <div class="form-field">
+                    <label class="form-field__label" for="movement-from">Desde</label>
+                    <select id="movement-from" class="field" @bind="fromId" @bind:after="Recalculate">
+                        @foreach (var option in Accounts)
+                        {
+                            <option value="@option.Id">@Label(option)</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label class="form-field__label" for="movement-to">Hacia</label>
+                    <select id="movement-to" class="field" @bind="toId" @bind:after="Recalculate">
+                        @foreach (var option in Accounts)
+                        {
+                            <option value="@option.Id">@Label(option)</option>
+                        }
+                    </select>
+                </div>
+            }
+            else
+            {
+                <div class="form-field">
+                    <label class="form-field__label" for="movement-other">@(Mode == MovementMode.Deposit ? "Desde la cuenta" : "Hacia la cuenta")</label>
+                    <select id="movement-other" class="field" @bind="otherId" @bind:after="Recalculate">
+                        @foreach (var option in Accounts.Where(a => a.Id != Account!.Id))
+                        {
+                            <option value="@option.Id">@Label(option)</option>
+                        }
+                    </select>
+                </div>
+            }
+
+            @if (SameCurrency)
+            {
+                <div class="form-field">
+                    <label class="form-field__label" for="movement-amount">Monto (@From?.Currency)</label>
+                    <input id="movement-amount" class="field" inputmode="decimal" placeholder="0.00" @bind="amountFromText" @bind:event="oninput" />
+                </div>
+            }
+            else
+            {
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label class="form-field__label" for="movement-amount">Monto que sale (@From?.Currency)</label>
+                        <input id="movement-amount" class="field" inputmode="decimal" placeholder="0.00" @bind="amountFromText" @bind:event="oninput" />
+                    </div>
+                    <div class="form-field">
+                        <label class="form-field__label" for="movement-amount-to">Monto que llega (@To?.Currency)</label>
+                        <input id="movement-amount-to" class="field" inputmode="decimal" placeholder="0.00" @bind="amountToText" @bind:event="oninput" />
+                    </div>
+                </div>
+                @if (ImpliedRate is { Length: > 0 } rate)
+                {
+                    <p class="form-field__hint" id="movement-rate">Tasa: @rate</p>
+                }
+            }
+        }
+        else
+        {
+            <div class="form-field">
+                <label class="form-field__label" for="movement-amount">Monto (@Account?.Currency)</label>
+                <input id="movement-amount" class="field" inputmode="decimal" placeholder="0.00" @bind="amountFromText" @bind:event="oninput" />
+            </div>
+        }
+
+        <div class="form-field">
+            <label class="form-field__label" for="movement-date">Fecha</label>
+            <input id="movement-date" type="date" class="field" max="@DateProvider.Today.ToString("yyyy-MM-dd")" @bind="date" />
+        </div>
+        <div class="form-field">
+            <label class="form-field__label" for="movement-note">@(isAdjustment ? "Motivo" : "Nota (opcional)")</label>
+            <input id="movement-note" class="field" maxlength="200" @bind="note" />
+        </div>
+    </ChildContent>
+    <Footer>
+        <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => OnCancel.InvokeAsync()">Cancelar</AppButton>
+        <AppButton OnClick="SaveAsync">Guardar</AppButton>
+    </Footer>
+</AppModal>
+
+@code {
+    public enum MovementMode { Deposit, Withdraw, Transfer }
+
+    [Parameter]
+    public bool Visible { get; set; }
+
+    [Parameter]
+    public MovementMode Mode { get; set; }
+
+    /// <summary>The account the dialog was opened from (null from the accounts list, where only transfers are made).</summary>
+    [Parameter]
+    public AccountDto? Account { get; set; }
+
+    /// <summary>Active accounts to choose from.</summary>
+    [Parameter]
+    public List<AccountDto> Accounts { get; set; } = new();
+
+    [Parameter]
+    public Currency BaseCurrency { get; set; } = Currency.DOP;
+
+    /// <summary>Raised with the message to show after saving.</summary>
+    [Parameter]
+    public EventCallback<string> OnSaved { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private bool isAdjustment;
+    private int fromId;
+    private int toId;
+    private int otherId;
+    private string amountFromText = string.Empty;
+    private string amountToText = string.Empty;
+    private DateOnly date;
+    private string note = string.Empty;
+    private string? error;
+    private bool wasVisible;
+
+    private string Title => Mode switch
+    {
+        MovementMode.Deposit => "Depositar",
+        MovementMode.Withdraw => "Retirar",
+        _ => "Transferir"
+    };
+
+    // The two accounts of the transfer, whichever way the dialog was opened.
+    private AccountDto? From => Accounts.FirstOrDefault(a => a.Id == Resolved.From);
+    private AccountDto? To => Accounts.FirstOrDefault(a => a.Id == Resolved.To);
+
+    private (int From, int To) Resolved => Mode switch
+    {
+        MovementMode.Deposit => (otherId, Account?.Id ?? 0),
+        MovementMode.Withdraw => (Account?.Id ?? 0, otherId),
+        _ => (fromId, toId)
+    };
+
+    private bool SameCurrency => From is null || To is null || From.Currency == To.Currency;
+
+    private string? ImpliedRate
+    {
+        get
+        {
+            if (From is null || To is null
+                || !MoneyParser.TryParse(amountFromText, out var sent, out _)
+                || !MoneyParser.TryParse(amountToText, out var received, out _))
+                return null;
+
+            return ExchangeRateText.Implied(From.Currency, sent, To.Currency, received, BaseCurrency);
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && !wasVisible)
+        {
+            error = null;
+            isAdjustment = false;
+            amountFromText = string.Empty;
+            amountToText = string.Empty;
+            note = string.Empty;
+            date = DateProvider.Today;
+            fromId = Account?.Id ?? Accounts.FirstOrDefault()?.Id ?? 0;
+            toId = Accounts.FirstOrDefault(a => a.Id != fromId)?.Id ?? 0;
+            otherId = Accounts.FirstOrDefault(a => a.Id != Account?.Id)?.Id ?? 0;
+        }
+
+        wasVisible = Visible;
+    }
+
+    private static string Label(AccountDto account) => $"{account.Name} ({account.Currency})";
+
+    private void SetChoice(bool adjustment)
+    {
+        isAdjustment = adjustment;
+        error = null;
+    }
+
+    private void Recalculate()
+    {
+        error = null;
+        if (SameCurrency)
+            amountToText = string.Empty;
+    }
+
+    private async Task SaveAsync()
+    {
+        error = null;
+        if (!MoneyParser.TryParse(amountFromText, out var amount, out var parseError)
+            || !MoneyParser.TryParse(amountToText, out var received, out parseError))
+        {
+            error = parseError;
+            return;
+        }
+
+        try
+        {
+            if (isAdjustment)
+            {
+                await Movements.AdjustAsync(new AdjustmentInput
+                {
+                    AccountId = Account!.Id,
+                    Amount = Mode == MovementMode.Withdraw ? -amount : amount,
+                    Date = date,
+                    Reason = note.Trim().Length > 0 ? note : Mode == MovementMode.Deposit ? "Dinero no registrado" : "Corrección del saldo"
+                });
+                await OnSaved.InvokeAsync("Ajuste registrado.");
+                return;
+            }
+
+            await Movements.TransferAsync(new TransferInput
+            {
+                FromAccountId = Resolved.From,
+                ToAccountId = Resolved.To,
+                AmountFrom = amount,
+                AmountTo = received,
+                Date = date,
+                Description = note
+            });
+            await OnSaved.InvokeAsync("Transferencia registrada.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

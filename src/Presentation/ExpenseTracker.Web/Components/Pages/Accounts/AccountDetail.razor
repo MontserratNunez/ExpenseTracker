@@ -1,0 +1,258 @@
+@page "/cuentas/{id:int}"
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject AccountService AccountService
+@inject AccountMovementService Movements
+@inject CurrencyService CurrencyService
+
+<PageTitle>@(statement?.Account.Name ?? "Cuenta") · Expense Tracker</PageTitle>
+
+<p class="debt-back"><a href="/cuentas"><AppIcon Name="@Icons.Previous" Size="14" /> Volver a cuentas</a></p>
+
+<ErrorAlert @bind-Message="error" />
+<SuccessToast Message="@message" />
+
+@if (loading)
+{
+    <Skeleton Lines="4" Height="3rem" />
+}
+else if (statement is null)
+{
+    <EmptyState Icon="@Icons.Accounts" Title="La cuenta no existe" Description="Puede que se haya eliminado." />
+}
+else
+{
+    var account = statement.Account;
+
+    <PageHeader Title="@account.Name">
+        <Actions>
+            <AppButton Icon="@Icons.Deposit" OnClick="() => Open(MovementForm.MovementMode.Deposit)" Disabled="@(!account.IsActive)">Depositar</AppButton>
+            <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Withdraw" OnClick="() => Open(MovementForm.MovementMode.Withdraw)" Disabled="@(!account.IsActive)">Retirar</AppButton>
+            <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Transfer" OnClick="() => Open(MovementForm.MovementMode.Transfer)"
+                       Disabled="@(!account.IsActive || otherAccounts.Count == 0)">Transferir</AppButton>
+            <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Adjust" OnClick="StartAdjust" Disabled="@(!account.IsActive)">Ajustar saldo</AppButton>
+        </Actions>
+    </PageHeader>
+    <div class="debt-badges">
+        <Badge Tone="Badge.BadgeTone.Gray" Icon="@(account.AccountType == AccountType.Cash ? Icons.Cash : Icons.BankAccount)">
+            @(account.AccountType == AccountType.Cash ? "Efectivo" : "Cuenta de banco")
+        </Badge>
+        @if (account.Purpose == AccountPurpose.Savings)
+        {
+            <Badge Tone="Badge.BadgeTone.Green" Icon="@Icons.EmptyGoals">Ahorro</Badge>
+        }
+        @if (!account.IsActive)
+        {
+            <Badge Tone="Badge.BadgeTone.Gray">Inactiva</Badge>
+        }
+    </div>
+
+    <div class="account-summary">
+        <StatCard Label="Saldo" Amount="account.Balance" Currency="account.Currency" Large="true" Tone="StatCard.StatTone.Available">
+            @if (account.Currency != baseCurrency && account.BalanceInBase is { } inBase)
+            {
+                <p class="plan-note">≈ <MoneyText Amount="inBase" Currency="baseCurrency" /></p>
+            }
+        </StatCard>
+    </div>
+
+    <section class="statement" aria-labelledby="statement-title">
+        <div class="statement__head">
+            <h2 id="statement-title">Movimientos</h2>
+            <label class="statement__filter">
+                <span>Mostrar</span>
+                <select class="field field--sm" value="@filter" @onchange="FilterChangedAsync">
+                    <option value="@StatementFilter.All">Todos</option>
+                    <option value="@StatementFilter.Transfers">Transferencias</option>
+                    <option value="@StatementFilter.Adjustments">Ajustes</option>
+                </select>
+            </label>
+        </div>
+
+        @if (statement.Lines.Count == 0)
+        {
+            <p class="home-section__empty">No hay movimientos de este tipo.</p>
+        }
+        else
+        {
+            <ul class="statement__list">
+                @foreach (var line in statement.Lines)
+                {
+                    var l = line;
+                    <li class="statement__row">
+                        <span class="statement__date">@UiLabels.ShortDate(l.Date) @l.Date.Year</span>
+                        <span class="statement__what">
+                            <AppIcon Name="@KindIcon(l.Kind)" Size="14" />
+                            <span>
+                                @l.Description
+                                @if (l.OtherAmount is { } other && l.OtherCurrency is { } otherCurrency)
+                                {
+                                    <span class="text-muted statement__other">
+                                        (<MoneyText Amount="other" Currency="otherCurrency" /> · @RateText(l, account, other, otherCurrency))
+                                    </span>
+                                }
+                            </span>
+                        </span>
+                        <span class="statement__amount @(l.Amount < 0 ? "statement__amount--out" : "statement__amount--in")">
+                            @(l.Amount < 0 ? "−" : "+")<MoneyText Amount="Math.Abs(l.Amount)" Currency="account.Currency" />
+                        </span>
+                        <span class="statement__balance text-muted">
+                            <span class="sr-only">Saldo: </span><MoneyText Amount="l.BalanceAfter" Currency="account.Currency" />
+                        </span>
+                        <span class="statement__menu">
+                            @if (l.Kind != StatementKind.Opening)
+                            {
+                                <DropdownMenu AriaLabel="@($"Acciones del movimiento del {l.Date:d}")" Items="Menu(l)" />
+                            }
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+
+<MovementForm Visible="showMovement" Mode="movementMode" Account="statement?.Account" Accounts="activeAccounts" BaseCurrency="baseCurrency"
+              OnSaved="SavedAsync" OnCancel="() => showMovement = false" />
+
+<AdjustBalanceForm Visible="showAdjust" Account="statement?.Account" OnSaved="SavedAsync" OnCancel="() => showAdjust = false" />
+
+<ConfirmDialog @bind-Visible="confirmDelete" Title="Eliminar movimiento" Message="Se eliminará el movimiento y el saldo se recalculará."
+               ConfirmText="Eliminar" OnConfirm="DeleteAsync" />
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    private bool loading = true;
+    private string? error;
+    private string? message;
+
+    private Currency baseCurrency = Currency.DOP;
+    private StatementDto? statement;
+    private List<AccountDto> activeAccounts = new();
+    private StatementFilter filter = StatementFilter.All;
+
+    private bool showMovement;
+    private MovementForm.MovementMode movementMode;
+    private bool showAdjust;
+    private bool confirmDelete;
+    private StatementLineDto? deleting;
+
+    private List<AccountDto> otherAccounts => activeAccounts.Where(a => a.Id != Id).ToList();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        loading = true;
+        await RunAsync(LoadAsync);
+        loading = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
+        activeAccounts = (await AccountService.ListAsync()).Where(a => a.IsActive).ToList();
+        try
+        {
+            statement = await AccountService.GetStatementAsync(Id, filter);
+        }
+        catch (InvalidOperationException)
+        {
+            statement = null;
+        }
+    }
+
+    private static string KindIcon(StatementKind kind) => kind switch
+    {
+        StatementKind.Opening => Icons.Accounts,
+        StatementKind.Adjustment => Icons.Adjust,
+        _ => Icons.Transfer
+    };
+
+    private string RateText(StatementLineDto line, AccountDto account, decimal other, Currency otherCurrency)
+    {
+        var sent = line.Amount < 0 ? -line.Amount : other;
+        var received = line.Amount < 0 ? other : line.Amount;
+        var from = line.Amount < 0 ? account.Currency : otherCurrency;
+        var to = line.Amount < 0 ? otherCurrency : account.Currency;
+        var text = ExchangeRateText.Implied(from, sent, to, received, baseCurrency);
+        return text.Length == 0 ? "tasa no disponible" : text;
+    }
+
+    private IReadOnlyList<DropdownMenuItem> Menu(StatementLineDto l) => new[]
+    {
+        new DropdownMenuItem("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => AskDelete(l)), danger: true)
+    };
+
+    private async Task FilterChangedAsync(ChangeEventArgs e)
+    {
+        filter = Enum.Parse<StatementFilter>(e.Value!.ToString()!);
+        await RunAsync(LoadAsync);
+    }
+
+    private void Open(MovementForm.MovementMode mode)
+    {
+        Clear();
+        movementMode = mode;
+        showMovement = true;
+    }
+
+    private void StartAdjust()
+    {
+        Clear();
+        showAdjust = true;
+    }
+
+    private void AskDelete(StatementLineDto line)
+    {
+        Clear();
+        deleting = line;
+        confirmDelete = true;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (deleting is null)
+            return;
+
+        await RunAsync(async () =>
+        {
+            if (deleting.Kind == StatementKind.Adjustment)
+                await Movements.DeleteAdjustmentAsync(deleting.MovementId);
+            else
+                await Movements.DeleteTransferAsync(deleting.MovementId);
+
+            message = "Movimiento eliminado.";
+            await LoadAsync();
+        });
+    }
+
+    private async Task SavedAsync(string text)
+    {
+        showMovement = false;
+        showAdjust = false;
+        message = text;
+        await RunAsync(LoadAsync);
+    }
+
+    private void Clear()
+    {
+        error = null;
+        message = null;
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

@@ -70,7 +70,7 @@ public class LayoutTests
         await tab.RegisterAsync();
         var page = tab.Page;
 
-        foreach (var path in new[] { "/", "/ingresos", "/gastos", "/deudas", "/plan", "/metas", "/estimaciones", "/configuracion" })
+        foreach (var path in new[] { "/", "/ingresos", "/cuentas", "/gastos", "/deudas", "/plan", "/metas", "/estimaciones", "/configuracion" })
         {
             await tab.GotoAsync(path);
             await Expect(page.Locator("main#main header.page-header")).ToHaveCountAsync(1);
@@ -189,7 +189,7 @@ public class LayoutTests
         await tab.RegisterAsync();
         var page = tab.Page;
 
-        foreach (var path in new[] { "/", "/gastos", "/plan", "/ingresos", "/deudas", "/metas", "/estimaciones", "/configuracion" })
+        foreach (var path in new[] { "/", "/gastos", "/plan", "/ingresos", "/cuentas", "/deudas", "/metas", "/estimaciones", "/configuracion" })
         {
             await tab.GotoAsync(path);
             await Expect(page.Locator("main#main h1")).ToHaveCountAsync(1);

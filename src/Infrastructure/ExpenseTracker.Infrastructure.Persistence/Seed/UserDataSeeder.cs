@@ -1,4 +1,5 @@
 using ExpenseTracker.Core.Application.Interfaces;
+using ExpenseTracker.Core.Application.Services;
 using ExpenseTracker.Core.Domain.Entities;
 using ExpenseTracker.Core.Domain.Enums;
 using ExpenseTracker.Infrastructure.Persistence.Context;
@@ -22,10 +23,12 @@ public class UserDataSeeder : IUserDataSeeder
     };
 
     private readonly IDbContextFactory<AppDbContext> _factory;
+    private readonly IDateProvider _dateProvider;
 
-    public UserDataSeeder(IDbContextFactory<AppDbContext> factory)
+    public UserDataSeeder(IDbContextFactory<AppDbContext> factory, IDateProvider dateProvider)
     {
         _factory = factory;
+        _dateProvider = dateProvider;
     }
 
     public async Task SeedDefaultsForUserAsync(string userId)
@@ -65,6 +68,16 @@ public class UserDataSeeder : IUserDataSeeder
                 Color = color,
                 Icon = icon
             });
+        }
+
+        // Everyone starts with a wallet: the place where cash lives.
+        if (!await context.Accounts.IgnoreQueryFilters().AnyAsync(a => a.UserId == userId))
+        {
+            var currency = await context.UserSettings.IgnoreQueryFilters()
+                .Where(s => s.UserId == userId).Select(s => (Currency?)s.BaseCurrency).FirstOrDefaultAsync() ?? Currency.DOP;
+            var wallet = AccountService.NewCashAccount(currency, _dateProvider.Today);
+            wallet.UserId = userId;
+            context.Accounts.Add(wallet);
         }
 
         await context.SaveChangesAsync();

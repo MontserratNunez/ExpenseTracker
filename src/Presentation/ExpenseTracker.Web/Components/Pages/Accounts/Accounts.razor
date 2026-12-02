@@ -1,0 +1,212 @@
+@page "/cuentas"
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@inject AccountService AccountService
+@inject CurrencyService CurrencyService
+
+<PageTitle>Cuentas y ahorros · Expense Tracker</PageTitle>
+
+<PageHeader Title="Cuentas y ahorros">
+    <Actions>
+        <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Transfer" OnClick="StartTransfer"
+                   Disabled="@(loading || ActiveAccounts.Count < 2)">Transferir</AppButton>
+        <AppButton Icon="@Icons.Add" OnClick="StartCreate" Disabled="@loading">Nueva cuenta</AppButton>
+    </Actions>
+</PageHeader>
+
+<ErrorAlert @bind-Message="error" />
+<SuccessToast Message="@message" />
+
+@if (loading)
+{
+    <Skeleton Lines="4" Height="3rem" />
+}
+else
+{
+    @if (summary is not null)
+    {
+        <div class="account-summary">
+            <StatCard Label="Para el día a día" Amount="summary.Operating" Currency="baseCurrency" Large="true" />
+            <StatCard Label="Ahorros" Amount="summary.Savings" Currency="baseCurrency" Large="true" Tone="StatCard.StatTone.Available" />
+            <StatCard Label="Total" Amount="summary.Total" Currency="baseCurrency" Large="true" />
+        </div>
+    }
+
+    @if (accounts.Count == 0)
+    {
+        <EmptyState Icon="@Icons.Accounts" Title="Aún no tienes cuentas" Description="Agrega tu cuenta de banco o tu efectivo para saber dónde está tu dinero.">
+            <Action><AppButton Icon="@Icons.Add" OnClick="StartCreate">Nueva cuenta</AppButton></Action>
+        </EmptyState>
+    }
+
+    @foreach (var group in Groups)
+    {
+        <section class="account-group" aria-labelledby="@group.Id">
+            <h2 id="@group.Id"><AppIcon Name="@group.Icon" Size="18" /> @group.Title</h2>
+            <div class="account-grid">
+                @foreach (var account in group.Accounts)
+                {
+                    var a = account;
+                    <article class="card-app account-card @(a.IsActive ? null : "account-card--inactive")">
+                        <header class="account-card__head">
+                            <h3><a href="/cuentas/@a.Id">@a.Name</a></h3>
+                            <DropdownMenu AriaLabel="@($"Acciones de {a.Name}")" Items="Menu(a)" />
+                        </header>
+                        <div class="account-card__balance"><MoneyText Amount="a.Balance" Currency="a.Currency" /></div>
+                        @if (a.Currency != baseCurrency && a.BalanceInBase is { } inBase)
+                        {
+                            <p class="account-card__base">≈ <MoneyText Amount="inBase" Currency="baseCurrency" /></p>
+                        }
+                        <div class="account-card__badges">
+                            @if (a.Purpose == AccountPurpose.Savings)
+                            {
+                                <Badge Tone="Badge.BadgeTone.Green" Icon="@Icons.EmptyGoals">Ahorro</Badge>
+                            }
+                            @if (!a.IsActive)
+                            {
+                                <Badge Tone="Badge.BadgeTone.Gray">Inactiva</Badge>
+                            }
+                        </div>
+                    </article>
+                }
+            </div>
+        </section>
+    }
+}
+
+<AccountForm Visible="showForm" Account="editing" BaseCurrency="baseCurrency" OnSaved="SavedAsync" OnCancel="() => showForm = false" />
+
+<MovementForm Visible="showTransfer" Mode="MovementForm.MovementMode.Transfer" Accounts="ActiveAccounts" BaseCurrency="baseCurrency"
+              OnSaved="SavedAsync" OnCancel="() => showTransfer = false" />
+
+<ConfirmDialog @bind-Visible="confirmDelete" Title="Eliminar cuenta" Message="@($"¿Eliminar la cuenta «{deleting?.Name}»?")"
+               ConfirmText="Eliminar" OnConfirm="DeleteAsync" />
+
+@code {
+    private sealed record AccountGroup(string Id, string Title, string Icon, List<AccountDto> Accounts);
+
+    private bool loading = true;
+    private string? error;
+    private string? message;
+
+    private Currency baseCurrency = Currency.DOP;
+    private List<AccountDto> accounts = new();
+    private AccountsSummaryDto? summary;
+
+    private bool showForm;
+    private AccountDto? editing;
+    private bool showTransfer;
+    private bool confirmDelete;
+    private AccountDto? deleting;
+
+    private List<AccountDto> ActiveAccounts => accounts.Where(a => a.IsActive).ToList();
+
+    private IEnumerable<AccountGroup> Groups
+    {
+        get
+        {
+            var bank = accounts.Where(a => a.AccountType == AccountType.Bank).ToList();
+            var cash = accounts.Where(a => a.AccountType == AccountType.Cash).ToList();
+            if (bank.Count > 0)
+                yield return new AccountGroup("accounts-bank", "Cuentas de banco", Icons.BankAccount, bank);
+            if (cash.Count > 0)
+                yield return new AccountGroup("accounts-cash", "Efectivo", Icons.Cash, cash);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RunAsync(LoadAsync);
+        loading = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
+        accounts = await AccountService.ListAsync();
+
+        // The totals need rates; a missing one must not hide the accounts.
+        try
+        {
+            summary = await AccountService.GetSummaryAsync();
+        }
+        catch (InvalidOperationException ex)
+        {
+            summary = null;
+            error = ex.Message;
+        }
+    }
+
+    private IReadOnlyList<DropdownMenuItem> Menu(AccountDto a) => new[]
+    {
+        new DropdownMenuItem("Editar", Icons.Edit, EventCallback.Factory.Create(this, () => StartEdit(a))),
+        new DropdownMenuItem("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => AskDelete(a)), danger: true, disabled: a.HasMovements)
+    };
+
+    private void StartCreate()
+    {
+        Clear();
+        editing = null;
+        showForm = true;
+    }
+
+    private void StartEdit(AccountDto a)
+    {
+        Clear();
+        editing = a;
+        showForm = true;
+    }
+
+    private void StartTransfer()
+    {
+        Clear();
+        showTransfer = true;
+    }
+
+    private void AskDelete(AccountDto a)
+    {
+        Clear();
+        deleting = a;
+        confirmDelete = true;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (deleting is null)
+            return;
+
+        await RunAsync(async () =>
+        {
+            await AccountService.DeleteAsync(deleting.Id);
+            message = "Cuenta eliminada.";
+            await LoadAsync();
+        });
+    }
+
+    private async Task SavedAsync(string text)
+    {
+        showForm = false;
+        showTransfer = false;
+        message = text;
+        await RunAsync(LoadAsync);
+    }
+
+    private void Clear()
+    {
+        error = null;
+        message = null;
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

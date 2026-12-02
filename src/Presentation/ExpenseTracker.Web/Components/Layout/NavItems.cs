@@ -35,6 +35,7 @@ public static class NavItems
     public static readonly NavItem Home = new("", "Inicio", Icons.Home, Icons.HomeActive);
     public static readonly NavItem Incomes = new("ingresos", "Ingresos", Icons.Incomes);
     public static readonly NavItem Expenses = new("gastos", "Gastos", Icons.Expenses);
+    public static readonly NavItem Accounts = new("cuentas", "Cuentas y ahorros", Icons.Accounts);
     public static readonly NavItem Debts = new("deudas", "Deudas", Icons.Debts);
     public static readonly NavItem Budget = new("plan", "Plan", Icons.Budget, Icons.BudgetActive);
     public static readonly NavItem Goals = new("metas", "Metas", Icons.Goals);
@@ -42,8 +43,8 @@ public static class NavItems
     public static readonly NavItem Settings = new("configuracion", "Configuración", Icons.Settings, Icons.SettingsActive);
 
     /// <summary>The main list of the sidebar (Settings sits apart, at the bottom).</summary>
-    public static readonly IReadOnlyList<NavItem> Main = new[] { Home, Incomes, Expenses, Debts, Budget, Goals, Forecast };
+    public static readonly IReadOnlyList<NavItem> Main = new[] { Home, Incomes, Expenses, Accounts, Debts, Budget, Goals, Forecast };
 
     /// <summary>What the "More" sheet of the bottom navigation lists.</summary>
-    public static readonly IReadOnlyList<NavItem> More = new[] { Incomes, Debts, Goals, Forecast, Settings };
+    public static readonly IReadOnlyList<NavItem> More = new[] { Incomes, Accounts, Debts, Goals, Forecast, Settings };
 }

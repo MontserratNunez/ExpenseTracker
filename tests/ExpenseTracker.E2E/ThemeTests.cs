@@ -177,7 +177,7 @@ public class ThemeTests
 
         var paths = new[]
         {
-            "/", "/gastos", "/ingresos", "/deudas", "/plan", "/metas", "/estimaciones", "/configuracion",
+            "/", "/gastos", "/ingresos", "/cuentas", "/deudas", "/plan", "/metas", "/estimaciones", "/configuracion",
             "/Account/Manage", "/Account/Manage/Email", "/Account/Manage/ChangePassword", "/Account/Manage/PersonalData", "/dev/ui"
         };
         foreach (var path in paths)

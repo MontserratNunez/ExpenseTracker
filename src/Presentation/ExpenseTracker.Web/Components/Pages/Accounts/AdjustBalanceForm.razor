@@ -1,0 +1,133 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@inject AccountMovementService Movements
+@inject IDateProvider DateProvider
+
+@* "My bank says RD$ 12,430": the app calculates the difference and records it as an adjustment. *@
+<AppModal IsOpen="Visible" Title="Ajustar saldo" OnClose="OnCancel">
+    <ChildContent>
+        <ErrorAlert Message="@error" />
+
+        <div class="form-field">
+            <label class="form-field__label" for="adjust-balance">Saldo real (@Account?.Currency)</label>
+            <input id="adjust-balance" class="field" inputmode="decimal" placeholder="12,430.00"
+                   @bind="balanceText" @bind:event="oninput" @bind:after="RefreshAsync" />
+            <p class="form-field__hint">Lo que dice tu banco o lo que tienes en la mano.</p>
+        </div>
+        <div class="form-field">
+            <label class="form-field__label" for="adjust-date">Fecha del saldo</label>
+            <input id="adjust-date" type="date" class="field" max="@DateProvider.Today.ToString("yyyy-MM-dd")"
+                   @bind="date" @bind:after="RefreshAsync" />
+        </div>
+        <div class="form-field">
+            <label class="form-field__label" for="adjust-reason">Motivo</label>
+            <input id="adjust-reason" class="field" maxlength="200" @bind="reason" />
+        </div>
+
+        @if (difference is { } diff)
+        {
+            <InlineAlert Tone="@(diff == 0 ? InlineAlert.AlertTone.Info : InlineAlert.AlertTone.Warning)" Class="mb-0">
+                @if (diff == 0)
+                {
+                    <text>El saldo ya coincide: no hace falta ajustar.</text>
+                }
+                else
+                {
+                    <text>
+                        Saldo calculado: <MoneyText Amount="calculated" Currency="Account!.Currency" />.
+                        Se registrará un ajuste de @(diff > 0 ? "+" : "−")<MoneyText Amount="Math.Abs(diff)" Currency="Account!.Currency" />.
+                    </text>
+                }
+            </InlineAlert>
+        }
+    </ChildContent>
+    <Footer>
+        <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => OnCancel.InvokeAsync()">Cancelar</AppButton>
+        <AppButton OnClick="SaveAsync">Guardar ajuste</AppButton>
+    </Footer>
+</AppModal>
+
+@code {
+    [Parameter]
+    public bool Visible { get; set; }
+
+    [Parameter]
+    public AccountDto? Account { get; set; }
+
+    /// <summary>Raised with the message to show after saving.</summary>
+    [Parameter]
+    public EventCallback<string> OnSaved { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private string balanceText = string.Empty;
+    private DateOnly date;
+    private string reason = string.Empty;
+    private string? error;
+    private decimal? difference;
+    private decimal calculated;
+    private bool wasVisible;
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && !wasVisible)
+        {
+            error = null;
+            balanceText = string.Empty;
+            date = DateProvider.Today;
+            reason = "Conciliación con estado de cuenta";
+            difference = null;
+        }
+
+        wasVisible = Visible;
+    }
+
+    // Shows what the adjustment would be while the user types.
+    private async Task RefreshAsync()
+    {
+        difference = null;
+        if (Account is null || string.IsNullOrWhiteSpace(balanceText)
+            || !MoneyParser.TryParse(balanceText, out var real, out _))
+            return;
+
+        try
+        {
+            difference = await Movements.GetAdjustmentNeededAsync(Account.Id, real, date);
+            calculated = real - difference.Value;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(balanceText))
+        {
+            error = "Escribe el saldo real.";
+            return;
+        }
+
+        if (!MoneyParser.TryParse(balanceText, out var real, out var parseError))
+        {
+            error = parseError;
+            return;
+        }
+
+        try
+        {
+            var adjustment = await Movements.AdjustToBalanceAsync(Account!.Id, real, date, reason);
+            await OnSaved.InvokeAsync(
+                $"Saldo ajustado: {(adjustment > 0 ? "+" : "−")}{MoneyFormatter.Format(Math.Abs(adjustment), Account.Currency)}.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

@@ -29,6 +29,9 @@ public class AppDbContext : DbContext
     public DbSet<BudgetPlan> BudgetPlans => Set<BudgetPlan>();
     public DbSet<BudgetAllocation> BudgetAllocations => Set<BudgetAllocation>();
     public DbSet<Goal> Goals => Set<Goal>();
+    public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<Transfer> Transfers => Set<Transfer>();
+    public DbSet<AccountAdjustment> AccountAdjustments => Set<AccountAdjustment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

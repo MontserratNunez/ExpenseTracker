@@ -11,6 +11,7 @@ Aplicación para llevar el historial de ingresos, gastos y deudas, comparar el g
 | Inicio | Gráfico del mes (disponible / gastado / comprometido), próximos pagos, plan, metas y estimación del próximo mes. |
 | Ingresos | Fuentes recurrentes (con cambios de monto o frecuencia a partir de un mes e historial corregible) e ingresos únicos. |
 | Gastos | Gastos únicos y recurrentes por mes, con navegación por mes y año. |
+| Cuentas y ahorros | Cuentas de banco y efectivo (para el día a día o para ahorrar) con su saldo calculado, depósitos, retiros, transferencias entre cuentas y ajuste de saldo. Mover dinero entre cuentas no es un gasto. |
 | Deudas | Saldo, pagos divididos en interés y capital, y tabla de amortización. |
 | Plan | Planes con vigencia por meses: asignación por categoría (monto fijo o % del ingreso), estimado a fin de mes y línea de tiempo. El ahorro es una reserva del plan (lo mínimo a no gastar), no un gasto: se avisa al acercarse a ella. Un mes sin plan vigente se muestra "Sin plan". |
 | Metas | Progreso, aporte mensual necesario y proyección. |
@@ -107,8 +108,8 @@ ExpenseTracker.slnx
 │   └── Presentation/
 │       └── ExpenseTracker.Web                  Blazor, componentes y Program.cs
 ├── tests/ExpenseTracker.Tests                  xUnit
-├── Dockerfile · docker-compose.yml
-└── Agent/                                      Plan de desarrollo
+├── Dockerfile
+└── docker-compose.yml
 ```
 
 Las dependencias apuntan siempre hacia el centro: Web → Application/Persistence/Identity → Domain.
@@ -118,7 +119,3 @@ Las dependencias apuntan siempre hacia el centro: Web → Application/Persistenc
 - Cada dato lleva el `UserId` de su dueño y un filtro global de EF lo aplica a todas las consultas: pedir por URL el `id` de otro usuario no devuelve nada.
 - La protección antiforgery de Blazor está activa.
 - Las cadenas de conexión de producción van en variables de entorno (`ConnectionStrings__ExpenseTracker`), nunca en el repositorio.
-
-## Plan de desarrollo
-
-El plan por fases está en [Agent/Plan.md](Agent/Plan.md) y [Agent/fase13_fase14.md](Agent/fase13_fase14.md).

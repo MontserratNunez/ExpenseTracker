@@ -151,7 +151,7 @@ public class UserIsolationTests : IDisposable
     public async Task Seeder_CreatesSettingsAndDefaultCategories_Once()
     {
         _user.UserId = string.Empty; // a just-registered user is not the current user
-        var seeder = new UserDataSeeder(_factory);
+        var seeder = new UserDataSeeder(_factory, new ExpenseTracker.Tests.Fakes.FixedDateProvider(new DateOnly(2026, 12, 2)));
 
         await seeder.SeedDefaultsForUserAsync("new-user");
         await seeder.SeedDefaultsForUserAsync("new-user");
@@ -164,6 +164,9 @@ public class UserIsolationTests : IDisposable
         Assert.Equal(9, categories.Count);
         Assert.DoesNotContain(categories, c => c.Name == "Ahorro"); // savings is not an expense
         Assert.All(categories, c => Assert.False(string.IsNullOrWhiteSpace(c.Icon)));
+        var wallet = await context.Accounts.SingleAsync();   // seeded once, even though the seeder ran twice
+        Assert.Equal("Efectivo", wallet.Name);
+        Assert.Equal(AccountType.Cash, wallet.AccountType);
         Assert.Equal(Currency.DOP, settings.BaseCurrency);
         Assert.Equal("es-DO", settings.CultureName);
     }

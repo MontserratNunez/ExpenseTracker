@@ -22,6 +22,13 @@ public static class Icons
     public const string CollapseSidebar = "layout-sidebar";
     public const string BudgetActive = "pie-chart-fill";
     public const string Plans = "calendar-range";
+    public const string Accounts = "safe2";
+    public const string BankAccount = "bank2";
+    public const string Cash = "cash";
+    public const string Transfer = "arrow-left-right";
+    public const string Adjust = "sliders";
+    public const string Deposit = "box-arrow-in-down";
+    public const string Withdraw = "box-arrow-up";
     public const string History = "clock-history";
     public const string Projection = "graph-down-arrow";
     public const string SettingsActive = "gear-fill";

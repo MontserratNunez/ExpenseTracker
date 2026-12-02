@@ -110,7 +110,7 @@ public class AccessibilityTests
 
         var paths = new[]
         {
-            "/", "/gastos", "/ingresos", "/deudas", "/plan", "/metas", "/estimaciones", "/configuracion",
+            "/", "/gastos", "/ingresos", "/cuentas", "/deudas", "/plan", "/metas", "/estimaciones", "/configuracion",
             "/Account/Manage", "/Account/Manage/Email", "/Account/Manage/ChangePassword", "/Account/Manage/TwoFactorAuthentication",
             "/Account/Manage/Passkeys", "/Account/Manage/PersonalData", "/Account/Manage/DeletePersonalData", "/dev/ui", "/no-existe"
         };
@@ -154,7 +154,7 @@ public class AccessibilityTests
         var page = tab.Page;
 
         var titles = new Dictionary<string, string>();
-        foreach (var path in new[] { "/", "/gastos", "/ingresos", "/deudas", "/plan", "/metas", "/estimaciones", "/configuracion", "/Account/Manage", "/Account/Manage/Email", "/Account/Manage/ChangePassword", "/Account/Manage/PersonalData", "/no-existe" })
+        foreach (var path in new[] { "/", "/gastos", "/ingresos", "/cuentas", "/deudas", "/plan", "/metas", "/estimaciones", "/configuracion", "/Account/Manage", "/Account/Manage/Email", "/Account/Manage/ChangePassword", "/Account/Manage/PersonalData", "/no-existe" })
         {
             await tab.GotoAsync(path);
             await Expect(page.Locator("h1").First).ToBeVisibleAsync();

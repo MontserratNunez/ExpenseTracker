@@ -16,7 +16,7 @@ public class NavigationTests
         await using var tab = await Tab.OpenAsync(_app);
         var email = await tab.RegisterAsync();
         var page = tab.Page;
-        var paths = new[] { "/", "/gastos", "/ingresos", "/plan", "/deudas", "/metas", "/estimaciones", "/configuracion" };
+        var paths = new[] { "/", "/gastos", "/ingresos", "/cuentas", "/plan", "/deudas", "/metas", "/estimaciones", "/configuracion" };
 
         async Task VisitAllAsync(int rounds)
         {

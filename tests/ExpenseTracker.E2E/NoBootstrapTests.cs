@@ -12,7 +12,7 @@ public class NoBootstrapTests
 
     private static readonly string[] Paths =
     {
-        "/", "/gastos", "/ingresos", "/deudas", "/plan", "/metas", "/estimaciones", "/configuracion",
+        "/", "/gastos", "/ingresos", "/cuentas", "/deudas", "/plan", "/metas", "/estimaciones", "/configuracion",
         "/Account/Manage", "/Account/Manage/Email", "/Account/Manage/ChangePassword", "/Account/Manage/TwoFactorAuthentication",
         "/Account/Manage/Passkeys", "/Account/Manage/PersonalData", "/dev/ui"
     };
