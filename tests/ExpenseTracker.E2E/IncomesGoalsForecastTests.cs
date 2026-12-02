@@ -72,11 +72,11 @@ public class IncomesGoalsForecastTests
         await page.Keyboard.PressAsync("Escape");
 
         // One-time incomes: a real tab, the month navigator and the same grouped list as Gastos.
-        var oneTimeTab = page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { Name = "Ingresos únicos" });
+        var monthTab = page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { Name = "Ingresos del mes" });
         await Expect(page.GetByRole(AriaRole.Tab, new PageGetByRoleOptions { Name = "Fuentes recurrentes" })).ToHaveAttributeAsync("aria-selected", "true");
-        var form = Dialog(page, "Nuevo ingreso único");
-        await Tab.ClickUntilAsync(oneTimeTab, page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Nuevo ingreso", Exact = true }).First);
-        await Expect(oneTimeTab).ToHaveAttributeAsync("aria-selected", "true");
+        var form = Dialog(page, "Nuevo ingreso");
+        await Tab.ClickUntilAsync(monthTab, page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Nuevo ingreso", Exact = true }).First);
+        await Expect(monthTab).ToHaveAttributeAsync("aria-selected", "true");
         await Tab.ClickUntilAsync(page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Nuevo ingreso", Exact = true }).First, form);
         await Field(form, "Descripción").FillAsync("Bono");
         await Field(form, "Monto").FillAsync("5000");
@@ -87,7 +87,7 @@ public class IncomesGoalsForecastTests
         var today = page.Locator("section.exp-day").Filter(new LocatorFilterOptions { Has = page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "Hoy", Exact = true }) });
         await Expect(today.Locator(".exp-day__total")).ToHaveTextAsync("RD$ 5,000.00");
         await Expect(today.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Bono" })).ToContainTextAsync("Ingreso #");
-        await Expect(page.GetByText("Ingresos de")).ToContainTextAsync("RD$ 65,000.00");
+        await Expect(page.Locator(".income-month__total")).ToContainTextAsync("RD$ 65,000.00");
         await tab.ShotAsync("ingresos-unicos-por-dia", fullPage: true);
 
         // The very same list component serves Gastos.

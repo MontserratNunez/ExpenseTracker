@@ -12,21 +12,27 @@ public class IncomeService : IIncomeResolver
     private static readonly CultureInfo Culture = CultureInfo.GetCultureInfo("es-DO");
 
     private readonly IIncomeSourceRepository _sources;
-    private readonly IRepository<OneTimeIncome> _oneTime;
+    private readonly IRepository<Income> _incomes;
     private readonly IBudgetPlanRepository _plans;
+    private readonly IRepository<Account> _accounts;
+    private readonly IRepository<SkippedOccurrence> _skipped;
     private readonly CurrencyService _currency;
     private readonly IDateProvider _dateProvider;
 
     public IncomeService(
         IIncomeSourceRepository sources,
-        IRepository<OneTimeIncome> oneTime,
+        IRepository<Income> incomes,
         IBudgetPlanRepository plans,
+        IRepository<Account> accounts,
+        IRepository<SkippedOccurrence> skipped,
         CurrencyService currency,
         IDateProvider dateProvider)
     {
         _sources = sources;
-        _oneTime = oneTime;
+        _incomes = incomes;
         _plans = plans;
+        _accounts = accounts;
+        _skipped = skipped;
         _currency = currency;
         _dateProvider = dateProvider;
     }
@@ -48,6 +54,7 @@ public class IncomeService : IIncomeResolver
     public async Task<IncomeSourceDto> CreateSourceAsync(IncomeSourceInput input)
     {
         Validate(input);
+        await EnsureDefaultAccountAsync(input);
 
         var entity = new IncomeSource();
         Apply(entity, input);
@@ -114,6 +121,8 @@ public class IncomeService : IIncomeResolver
         var plans = await _plans.GetAllWithAllocationsAsync();
         if (plans.Any(p => p.SavingsIncomeSourceId == id || p.Allocations.Any(a => a.IncomeSourceId == id)))
             throw new InvalidOperationException("La fuente se usa en un plan y no se puede eliminar. Para que deje de contar, póngale fecha de fin.");
+        if ((await _incomes.ListAsync(i => i.IncomeSourceId == id)).Count > 0)
+            throw new InvalidOperationException("La fuente ya tiene ingresos confirmados y no se puede eliminar. Para que deje de contar, póngale fecha de fin.");
         if (entity.IsActive && FirstDay(entity.StartDate) < CurrentMonth)
             throw new InvalidOperationException("La fuente ya cuenta en meses pasados y no se puede eliminar. Para que deje de contar, póngale fecha de fin.");
 
@@ -141,78 +150,207 @@ public class IncomeService : IIncomeResolver
         return (await LoadSnapshotAsync()).Occurrences(from, to);
     }
 
-    // ---------- One-time income ----------
+    // ---------- Incomes that arrived ----------
 
-    public async Task<List<OneTimeIncomeDto>> ListOneTimeAsync(int year, int month)
+    public async Task<List<IncomeDto>> ListAsync(int year, int month)
     {
         var (from, to) = GetMonthRange(year, month);
-        var items = await _oneTime.ListAsync(i => i.Date >= from && i.Date <= to);
+        var items = await _incomes.ListAsync(i => i.Date >= from && i.Date <= to);
         return items.OrderBy(i => i.Date).ThenBy(i => i.Id).Select(ToDto).ToList();
     }
 
-    public async Task<OneTimeIncomeDto> CreateOneTimeAsync(OneTimeIncomeInput input)
+    public async Task<IncomeDto?> GetByIdAsync(int id)
+    {
+        var income = await _incomes.GetByIdAsync(id);
+        return income is null ? null : ToDto(income);
+    }
+
+    /// <summary>Money that arrived in an account. The account decides the currency.</summary>
+    public async Task<IncomeDto> CreateAsync(IncomeInput input)
     {
         Validate(input);
 
-        var entity = new OneTimeIncome();
+        var entity = new Income();
         await ApplyAsync(entity, input);
-        await _oneTime.AddAsync(entity);
+        await ApplyLinkAsync(entity, input);
+        await _incomes.AddAsync(entity);
         return ToDto(entity);
     }
 
-    public async Task<OneTimeIncomeDto> UpdateOneTimeAsync(int id, OneTimeIncomeInput input)
+    /// <summary>The link to an occurrence is not changed by editing.</summary>
+    public async Task<IncomeDto> UpdateAsync(int id, IncomeInput input)
     {
         Validate(input);
 
-        var entity = await _oneTime.GetByIdAsync(id)
+        var entity = await _incomes.GetByIdAsync(id)
             ?? throw new InvalidOperationException("El ingreso no existe.");
         await ApplyAsync(entity, input);
-        await _oneTime.UpdateAsync(entity);
+        await _incomes.UpdateAsync(entity);
         return ToDto(entity);
     }
 
-    public async Task DeleteOneTimeAsync(int id)
+    /// <summary>Deletes it. When it confirmed an occurrence, that occurrence is expected again.</summary>
+    public async Task DeleteAsync(int id)
     {
-        var entity = await _oneTime.GetByIdAsync(id)
+        var entity = await _incomes.GetByIdAsync(id)
             ?? throw new InvalidOperationException("El ingreso no existe.");
-        await _oneTime.DeleteAsync(entity);
+        await _incomes.DeleteAsync(entity);
+    }
+
+    // ---------- Expected incomes ----------
+
+    /// <summary>Occurrences of the recurring sources in a month that nobody confirmed or skipped.</summary>
+    public async Task<List<ExpectedIncomeDto>> GetExpectedAsync(int year, int month)
+    {
+        var (from, to) = GetMonthRange(year, month);
+        return await ExpectedAsync(await LoadSnapshotAsync(), from, to);
+    }
+
+    /// <summary>Says that occurrence did not happen: it stops counting and is not asked for again.</summary>
+    public async Task SkipAsync(int sourceId, DateOnly occurrenceDate)
+    {
+        var snapshot = await LoadSnapshotAsync();
+        if (!snapshot.Occurrences(occurrenceDate, occurrenceDate).Any(o => o.SourceId == sourceId))
+            throw new InvalidOperationException("Esa fecha no corresponde a un ingreso esperado.");
+        if ((await _incomes.ListAsync(i => i.IncomeSourceId == sourceId && i.OccurrenceDate == occurrenceDate)).Count > 0)
+            throw new InvalidOperationException("Ese ingreso ya está confirmado.");
+        if ((await _skipped.ListAsync(s => s.IncomeSourceId == sourceId && s.OccurrenceDate == occurrenceDate)).Count > 0)
+            return;
+
+        await _skipped.AddAsync(new SkippedOccurrence { IncomeSourceId = sourceId, OccurrenceDate = occurrenceDate });
+    }
+
+    public async Task UnskipAsync(int sourceId, DateOnly occurrenceDate)
+    {
+        foreach (var skip in await _skipped.ListAsync(s => s.IncomeSourceId == sourceId && s.OccurrenceDate == occurrenceDate))
+            await _skipped.DeleteAsync(skip);
+    }
+
+    /// <summary>
+    /// Confirms by itself the occurrences of the sources marked for it whose date arrived, once each, in their
+    /// account. Only those from the day the source was created on. Returns how many were confirmed.
+    /// </summary>
+    public async Task<int> AutoConfirmDueAsync()
+    {
+        var snapshot = await LoadSnapshotAsync();
+        var auto = snapshot.Sources.Where(s => s.AutoConfirm && s.IsActive && s.DefaultAccountId is not null).ToList();
+        if (auto.Count == 0)
+            return 0;
+
+        var today = _dateProvider.Today;
+        var accounts = (await _accounts.ListAsync()).ToDictionary(a => a.Id);
+        var created = 0;
+        foreach (var source in auto)
+        {
+            if (!accounts.TryGetValue(source.DefaultAccountId!.Value, out var account) || !account.IsActive)
+                continue;
+
+            var since = source.StartDate;
+            var createdOn = DateOnly.FromDateTime(source.CreatedAtUtc.ToLocalTime());
+            if (createdOn > since)
+                since = createdOn;
+
+            var due = (await ExpectedAsync(snapshot, since, today))
+                .Where(e => e.IncomeSourceId == source.Id && e.Date <= today && e.Date >= account.OpeningDate);
+            foreach (var expected in due)
+            {
+                var amount = expected.Amount;
+                if (account.Currency != expected.Currency)
+                    amount = Math.Round(expected.AmountInBase / await _currency.GetRateAsync(account.Currency, expected.Date), 2, MidpointRounding.AwayFromZero);
+
+                try
+                {
+                    await CreateAsync(new IncomeInput
+                    {
+                        Description = source.Name,
+                        Amount = amount,
+                        AccountId = account.Id,
+                        Date = expected.Date,
+                        IncomeSourceId = source.Id,
+                        OccurrenceDate = expected.Date
+                    });
+                    created++;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+                {
+                    // Already confirmed by another circuit, or the account cannot take it: it waits for the user.
+                }
+            }
+        }
+
+        return created;
+    }
+
+    private async Task<List<ExpectedIncomeDto>> ExpectedAsync(IncomeSnapshot snapshot, DateOnly from, DateOnly to)
+    {
+        var today = _dateProvider.Today;
+        var confirmed = (await _incomes.ListAsync(i => i.IncomeSourceId != null && i.OccurrenceDate >= from && i.OccurrenceDate <= to))
+            .Select(i => (i.IncomeSourceId!.Value, i.OccurrenceDate!.Value))
+            .ToHashSet();
+        var skipped = (await _skipped.ListAsync(s => s.IncomeSourceId != null && s.OccurrenceDate >= from && s.OccurrenceDate <= to))
+            .Select(s => (s.IncomeSourceId!.Value, s.OccurrenceDate))
+            .ToHashSet();
+        var defaults = snapshot.Sources.ToDictionary(s => s.Id, s => s.DefaultAccountId);
+
+        return snapshot.Occurrences(from, to)
+            .Where(o => !confirmed.Contains((o.SourceId, o.Date)) && !skipped.Contains((o.SourceId, o.Date)))
+            .Select(o => new ExpectedIncomeDto
+            {
+                IncomeSourceId = o.SourceId,
+                Name = o.Name,
+                Date = o.Date,
+                Amount = o.Amount,
+                Currency = o.Currency,
+                AmountInBase = o.AmountInBase,
+                DefaultAccountId = defaults.GetValueOrDefault(o.SourceId),
+                State = o.Date <= today ? OccurrenceState.ToConfirm : OccurrenceState.Scheduled
+            })
+            .OrderBy(e => e.Date)
+            .ToList();
     }
 
     // ---------- Totals ----------
 
-    /// <summary>Income of a month (rule 5.1): recurring occurrences plus one-time income, in the base currency.</summary>
+    /// <summary>
+    /// Income of a month (rule 5.1): what arrived, plus what is still expected from the recurring sources
+    /// (an occurrence that was confirmed counts with what really arrived, a skipped one counts for nothing).
+    /// </summary>
     public async Task<MonthlyIncomeDto> GetMonthlyIncomeAsync(int year, int month)
     {
         var (from, to) = GetMonthRange(year, month);
         var result = new MonthlyIncomeDto { Year = year, Month = month };
 
-        foreach (var group in (await GetOccurrencesAsync(year, month)).GroupBy(o => o.SourceId))
+        foreach (var income in (await _incomes.ListAsync(i => i.Date >= from && i.Date <= to)).OrderBy(i => i.Date).ThenBy(i => i.Id))
+        {
+            result.Lines.Add(new IncomeLineDto
+            {
+                Name = income.Description,
+                IsRecurring = income.IncomeSourceId is not null,
+                SourceId = income.IncomeSourceId ?? income.Id,
+                IncomeId = income.Id,
+                AccountId = income.AccountId,
+                Date = income.Date,
+                Amount = income.Amount,
+                Currency = income.Currency,
+                Occurrences = 1,
+                AmountInBase = income.AmountInBase
+            });
+        }
+
+        foreach (var group in (await GetExpectedAsync(year, month)).GroupBy(e => e.IncomeSourceId))
         {
             var first = group.First();
             result.Lines.Add(new IncomeLineDto
             {
                 Name = first.Name,
                 IsRecurring = true,
-                SourceId = first.SourceId,
+                SourceId = first.IncomeSourceId,
+                Date = group.Min(e => e.Date),
                 Amount = first.Amount,
                 Currency = first.Currency,
                 Occurrences = group.Count(),
-                AmountInBase = group.Sum(o => o.AmountInBase)
-            });
-        }
-
-        var oneTime = await _oneTime.ListAsync(i => i.Date >= from && i.Date <= to);
-        foreach (var income in oneTime.OrderBy(i => i.Date).ThenBy(i => i.Id))
-        {
-            result.Lines.Add(new IncomeLineDto
-            {
-                Name = income.Description,
-                IsRecurring = false,
-                SourceId = income.Id,
-                Amount = income.Amount,
-                Currency = income.Currency,
-                Occurrences = 1,
-                AmountInBase = income.AmountInBase
+                AmountInBase = group.Sum(e => e.AmountInBase),
+                State = group.Any(e => e.State == OccurrenceState.ToConfirm) ? OccurrenceState.ToConfirm : OccurrenceState.Scheduled
             });
         }
 
@@ -231,8 +369,8 @@ public class IncomeService : IIncomeResolver
         => (await LoadSnapshotAsync()).Bases(year, month);
 
     /// <summary>
-    /// Projected income for [from, to], keyed by the first day of each month it touches: recurring
-    /// occurrences (with their scheduled changes) plus one-time income already registered in it.
+    /// Projected income for [from, to], keyed by the first day of each month it touches: the occurrences still
+    /// expected (with their scheduled changes) plus the income that already arrived in it.
     /// </summary>
     public async Task<Dictionary<DateOnly, decimal>> GetProjectedIncomeByMonthAsync(DateOnly from, DateOnly to)
     {
@@ -243,10 +381,10 @@ public class IncomeService : IIncomeResolver
         for (var month = FirstDay(from); month <= to; month = month.AddMonths(1))
             result[month] = 0m;
 
-        foreach (var occurrence in (await LoadSnapshotAsync()).Occurrences(from, to))
-            result[FirstDay(occurrence.Date)] += occurrence.AmountInBase;
+        foreach (var expected in await ExpectedAsync(await LoadSnapshotAsync(), from, to))
+            result[FirstDay(expected.Date)] += expected.AmountInBase;
 
-        foreach (var income in await _oneTime.ListAsync(i => i.Date >= from && i.Date <= to))
+        foreach (var income in await _incomes.ListAsync(i => i.Date >= from && i.Date <= to))
             result[FirstDay(income.Date)] += income.AmountInBase;
 
         return result;
@@ -257,6 +395,7 @@ public class IncomeService : IIncomeResolver
     private async Task<(IncomeSource Source, PastImpactDto Impact)> PrepareUpdateAsync(int id, IncomeSourceInput input)
     {
         Validate(input);
+        await EnsureDefaultAccountAsync(input);
 
         var source = await FindAsync(id);
         var before = await FindAsync(id);
@@ -417,31 +556,68 @@ public class IncomeService : IIncomeResolver
             throw new ArgumentException("La moneda o la frecuencia no son válidas.");
     }
 
-    private static void Validate(OneTimeIncomeInput input)
+    private static void Validate(IncomeInput input)
     {
         if (string.IsNullOrWhiteSpace(input.Description))
             throw new ArgumentException("La descripción es obligatoria.");
         if (input.Amount <= 0)
             throw new ArgumentException("El monto debe ser mayor que cero.");
-        if (!Enum.IsDefined(input.Currency))
-            throw new ArgumentException("La moneda no es válida.");
+        if (input.AccountId <= 0)
+            throw new ArgumentException("Elige la cuenta donde entró.");
     }
 
+    private async Task EnsureDefaultAccountAsync(IncomeSourceInput input)
+    {
+        if (input.AutoConfirm && input.DefaultAccountId is null)
+            throw new InvalidOperationException("Para confirmarlo automáticamente elige la cuenta donde entra.");
+        if (input.DefaultAccountId is { } id && await _accounts.GetByIdAsync(id) is null)
+            throw new InvalidOperationException("La cuenta no existe.");
+    }
     private static void Apply(IncomeSource entity, IncomeSourceInput input)
     {
         entity.Name = input.Name.Trim();
         entity.StartDate = input.StartDate;
         entity.EndDate = input.EndDate;
         entity.IsActive = input.IsActive;
+        entity.DefaultAccountId = input.DefaultAccountId;
+        entity.AutoConfirm = input.AutoConfirm;
     }
 
-    private async Task ApplyAsync(OneTimeIncome entity, OneTimeIncomeInput input)
+    private async Task ApplyAsync(Income entity, IncomeInput input)
     {
+        var account = await _accounts.GetByIdAsync(input.AccountId)
+            ?? throw new InvalidOperationException("La cuenta no existe.");
+        if (!account.IsActive)
+            throw new InvalidOperationException($"La cuenta «{account.Name}» está desactivada.");
+        if (input.Date == default)
+            throw new ArgumentException("La fecha es obligatoria.");
+        if (input.Date < account.OpeningDate)
+            throw new InvalidOperationException($"La cuenta «{account.Name}» empieza el {account.OpeningDate:d}: no puede tener ingresos anteriores.");
+
         entity.Description = input.Description.Trim();
         entity.Amount = input.Amount;
-        entity.Currency = input.Currency;
+        entity.Currency = account.Currency;
         entity.Date = input.Date;
-        entity.AmountInBase = await _currency.ConvertToBaseAsync(input.Amount, input.Currency, input.Date);
+        entity.AccountId = account.Id;
+        entity.AmountInBase = await _currency.ConvertToBaseAsync(input.Amount, account.Currency, input.Date);
+        entity.ExchangeRateUsed = await _currency.GetRateAsync(account.Currency, input.Date);
+    }
+
+    /// <summary>Links the income to the occurrence it confirms, if any, once.</summary>
+    private async Task ApplyLinkAsync(Income entity, IncomeInput input)
+    {
+        if (input.IncomeSourceId is not { } sourceId)
+            return;
+
+        var snapshot = await LoadSnapshotAsync();
+        if (input.OccurrenceDate is not { } occurrence
+            || !snapshot.Occurrences(occurrence, occurrence).Any(o => o.SourceId == sourceId))
+            throw new InvalidOperationException("Esa fecha no corresponde a un ingreso esperado.");
+        if ((await _incomes.ListAsync(i => i.IncomeSourceId == sourceId && i.OccurrenceDate == occurrence)).Count > 0)
+            throw new InvalidOperationException("Ese ingreso ya está confirmado.");
+
+        entity.IncomeSourceId = sourceId;
+        entity.OccurrenceDate = occurrence;
     }
 
     private IncomeSourceDto ToDto(IncomeSource source)
@@ -458,6 +634,8 @@ public class IncomeService : IIncomeResolver
             StartDate = source.StartDate,
             EndDate = source.EndDate,
             IsActive = source.IsActive,
+            DefaultAccountId = source.DefaultAccountId,
+            AutoConfirm = source.AutoConfirm,
             NextRevision = revisions.FirstOrDefault(r => r.EffectiveFrom > shown.EffectiveFrom && r.EffectiveFrom > CurrentMonth),
             Revisions = revisions
         };
@@ -472,13 +650,15 @@ public class IncomeService : IIncomeResolver
         Note = r.Note
     };
 
-    private static OneTimeIncomeDto ToDto(OneTimeIncome i) => new()
+    private static IncomeDto ToDto(Income i) => new()
     {
         Id = i.Id,
         Description = i.Description,
         Amount = i.Amount,
         Currency = i.Currency,
         AmountInBase = i.AmountInBase,
-        Date = i.Date
-    };
-}
+        Date = i.Date,
+        AccountId = i.AccountId,
+        IncomeSourceId = i.IncomeSourceId,
+        OccurrenceDate = i.OccurrenceDate
+    };}

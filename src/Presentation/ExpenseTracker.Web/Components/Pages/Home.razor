@@ -8,6 +8,7 @@
 @using ExpenseTracker.Web.Services
 @using Microsoft.AspNetCore.Components.Authorization
 @inject DashboardService DashboardService
+@inject ExpenseTracker.Core.Application.Services.AutoConfirmService AutoConfirm
 @inject CurrencyService CurrencyService
 @inject AuthenticationStateProvider AuthState
 @inject ChartAnimationState ChartAnimation
@@ -229,6 +230,7 @@ else if (data is not null)
     {
         try
         {
+            await AutoConfirm.RunAsync();
             var state = await AuthState.GetAuthenticationStateAsync();
             var identity = state.User.Identity?.Name;
             userName = identity is null ? null : identity.Split('@')[0];

@@ -2,13 +2,17 @@ using ExpenseTracker.Core.Application.DTOs.Expenses;
 using ExpenseTracker.Core.Application.Interfaces;
 using ExpenseTracker.Core.Domain.Entities;
 using ExpenseTracker.Core.Domain.Enums;
+using ExpenseTracker.Core.Domain.Helpers;
 
 namespace ExpenseTracker.Core.Application.Services;
 
+/// <summary>Real expenses. The expected ones (occurrences of a recurring expense) live in <see cref="RecurringExpenseService"/>.</summary>
 public class ExpenseService
 {
     private readonly IExpenseRepository _expenses;
     private readonly IRepository<Category> _categories;
+    private readonly IRepository<Account> _accounts;
+    private readonly IRecurringExpenseRepository _recurring;
     private readonly CurrencyService _currency;
     private readonly MonthlyLedgerService _ledger;
     private readonly IDateProvider _dateProvider;
@@ -16,12 +20,16 @@ public class ExpenseService
     public ExpenseService(
         IExpenseRepository expenses,
         IRepository<Category> categories,
+        IRepository<Account> accounts,
+        IRecurringExpenseRepository recurring,
         CurrencyService currency,
         MonthlyLedgerService ledger,
         IDateProvider dateProvider)
     {
         _expenses = expenses;
         _categories = categories;
+        _accounts = accounts;
+        _recurring = recurring;
         _currency = currency;
         _ledger = ledger;
         _dateProvider = dateProvider;
@@ -40,10 +48,12 @@ public class ExpenseService
 
         var entity = new Expense();
         await ApplyAsync(entity, input);
+        await ApplyLinkAsync(entity, input);
         await _expenses.AddAsync(entity);
         return ToDto(entity);
     }
 
+    /// <summary>The link to an occurrence is not changed by editing: it is whatever the expense confirmed.</summary>
     public async Task<ExpenseDto> UpdateAsync(int id, ExpenseInput input)
     {
         Validate(input);
@@ -56,7 +66,7 @@ public class ExpenseService
         return ToDto(entity);
     }
 
-    /// <summary>Deletes the expense completely. For a recurring one this also removes its past occurrences.</summary>
+    /// <summary>Deletes the expense. When it confirmed an occurrence, that occurrence is expected again.</summary>
     public async Task DeleteAsync(int id)
     {
         var entity = await GetOrThrowAsync(id);
@@ -65,51 +75,41 @@ public class ExpenseService
 
     /// <summary>
     /// Brings back an expense that was just deleted (the Undo of a delete). It is created again with the same values,
-    /// keeping the amount in base currency it had, and gets a new id.
+    /// keeping the amounts it had, and gets a new id.
     /// </summary>
     public async Task<ExpenseDto> RestoreAsync(ExpenseDto deleted)
     {
-        var input = new ExpenseInput
+        // The expense already had this category, so an inactive one is accepted, as when editing.
+        await EnsureCategoryAsync(deleted.CategoryId, previousCategoryId: deleted.CategoryId);
+
+        var entity = new Expense
         {
             Name = deleted.Name,
             Amount = deleted.Amount,
             Currency = deleted.Currency,
-            CategoryId = deleted.CategoryId,
+            AmountInBase = deleted.AmountInBase,
+            ExchangeRateUsed = deleted.ExchangeRateUsed,
             Date = deleted.Date,
-            IsRecurring = deleted.IsRecurring,
-            Frequency = deleted.Frequency,
-            EndDate = deleted.EndDate,
+            CategoryId = deleted.CategoryId,
+            PaymentMethod = deleted.PaymentMethod,
+            AccountId = deleted.AccountId,
+            ChargedAmount = deleted.ChargedAmount,
+            IsExtraordinary = deleted.IsExtraordinary,
+            IsRefund = deleted.IsRefund,
             Notes = deleted.Notes
         };
-        Validate(input);
 
-        // The expense already had this category, so an inactive one is accepted, as when editing.
-        await EnsureCategoryAsync(deleted.CategoryId, previousCategoryId: deleted.CategoryId);
+        // Its occurrence is only linked again if the template is still there and the occurrence still free.
+        if (deleted.RecurringExpenseId is { } templateId && deleted.OccurrenceDate is { } occurrence
+            && await _recurring.GetByIdAsync(templateId) is not null
+            && (await _expenses.GetOccurrencesAsync(occurrence, occurrence)).All(e => e.RecurringExpenseId != templateId))
+        {
+            entity.RecurringExpenseId = templateId;
+            entity.OccurrenceDate = occurrence;
+        }
 
-        var entity = new Expense();
-        await ApplyAsync(entity, input);
-        entity.AmountInBase = deleted.AmountInBase;
-        entity.IsActive = deleted.IsActive;
         await _expenses.AddAsync(entity);
         return ToDto(entity);
-    }
-
-    /// <summary>Stops a recurring expense today and keeps its history.</summary>
-    public async Task EndAsync(int id)
-    {
-        var entity = await GetOrThrowAsync(id);
-        if (entity.Type != ExpenseType.Recurring)
-            throw new InvalidOperationException("Solo se pueden finalizar los gastos recurrentes.");
-
-        var today = _dateProvider.Today;
-        if (entity.Date > today)
-            throw new InvalidOperationException("El gasto aún no ha comenzado; elimínelo en lugar de finalizarlo.");
-
-        if (entity.EndDate is not null && entity.EndDate <= today)
-            return;
-
-        entity.EndDate = today;
-        await _expenses.UpdateAsync(entity);
     }
 
     public async Task<MonthExpensesDto> GetMonthAsync(int year, int month)
@@ -169,41 +169,66 @@ public class ExpenseService
 
         var today = _dateProvider.Today;
         var from = today.AddMonths(-12);
-        var matches = await _expenses.ListAsync(e => e.Name.ToLower().Contains(key)
-            && (e.Date >= from || (e.Type == ExpenseType.Recurring && e.IsActive && (e.EndDate == null || e.EndDate >= today))));
-
         var categories = (await _categories.ListAsync()).ToDictionary(c => c.Id, c => c.Name);
-        return matches
-            .OrderBy(e => e.Name.ToLower().StartsWith(key) ? 0 : 1)
-            .ThenByDescending(e => e.Date)
-            .ThenByDescending(e => e.Id)
-            .Take(max)
+
+        var real = (await _expenses.ListAsync(e => e.Name.ToLower().Contains(key) && e.Date >= from))
             .Select(e => new ExpenseSearchResult
             {
                 Id = e.Id,
                 Name = e.Name,
-                CategoryName = categories.TryGetValue(e.CategoryId, out var name) ? name : string.Empty,
+                CategoryName = categories.GetValueOrDefault(e.CategoryId, string.Empty),
                 Amount = e.Amount,
                 Currency = e.Currency,
                 Date = e.Date,
-                IsRecurring = e.Type == ExpenseType.Recurring,
-                MonthToShow = e.Type == ExpenseType.Recurring && e.Date < new DateOnly(today.Year, today.Month, 1) ? today : e.Date
-            })
+                IsRecurring = false,
+                MonthToShow = e.Date
+            });
+
+        var templates = (await _recurring.ListAsync(t => t.Name.ToLower().Contains(key) && t.IsActive && (t.EndDate == null || t.EndDate >= today)))
+            .Select(t => new ExpenseSearchResult
+            {
+                Id = t.Id,
+                Name = t.Name,
+                CategoryName = categories.GetValueOrDefault(t.CategoryId, string.Empty),
+                Amount = t.Amount,
+                Currency = t.Currency,
+                Date = t.StartDate,
+                IsRecurring = true,
+                MonthToShow = today
+            });
+
+        return real.Concat(templates)
+            .OrderBy(e => e.Name.ToLower().StartsWith(key) ? 0 : 1)
+            .ThenByDescending(e => e.Date)
+            .ThenByDescending(e => e.Id)
+            .Take(max)
             .ToList();
     }
 
     /// <summary>The category used the last time an expense had this name (any case), or null. Used to prefill the quick-add.</summary>
     public async Task<int?> GetLastCategoryIdAsync(string name)
+        => (await LastWithNameAsync(name))?.CategoryId;
+
+    /// <summary>What it was paid with the last time an expense had this name (any case), or null.</summary>
+    public async Task<(PaymentMethod Method, int? AccountId)?> GetLastOriginAsync(string name)
+    {
+        var last = await LastWithNameAsync(name);
+        return last is { PaymentMethod: PaymentMethod.BankAccount or PaymentMethod.Cash }
+            ? (last.PaymentMethod, last.AccountId)
+            : null;
+    }
+
+    // ---------- Helpers ----------
+
+    private async Task<Expense?> LastWithNameAsync(string name)
     {
         var key = (name ?? string.Empty).Trim().ToLower();
         if (key.Length == 0)
             return null;
 
         var matches = await _expenses.ListAsync(e => e.Name.ToLower() == key);
-        return matches.OrderByDescending(e => e.Date).ThenByDescending(e => e.Id).FirstOrDefault()?.CategoryId;
+        return matches.OrderByDescending(e => e.Date).ThenByDescending(e => e.Id).FirstOrDefault();
     }
-
-    // ---------- Helpers ----------
 
     private async Task<Expense> GetOrThrowAsync(int id)
         => await _expenses.GetByIdAsync(id) ?? throw new InvalidOperationException("El gasto no existe.");
@@ -226,38 +251,83 @@ public class ExpenseService
             throw new ArgumentException("El monto debe ser mayor que cero.");
         if (!Enum.IsDefined(input.Currency))
             throw new ArgumentException("La moneda no es válida.");
-
-        if (input.IsRecurring)
-        {
-            if (input.Frequency is null || !Enum.IsDefined(input.Frequency.Value))
-                throw new ArgumentException("Un gasto recurrente requiere una frecuencia.");
-            if (input.EndDate is not null && input.EndDate < input.Date)
-                throw new ArgumentException("La fecha de fin no puede ser anterior a la de inicio.");
-        }
+        if (input.ChargedAmount is <= 0)
+            throw new ArgumentException("El monto cobrado debe ser mayor que cero.");
     }
 
     private async Task ApplyAsync(Expense entity, ExpenseInput input)
     {
+        var account = await ResolveOriginAsync(input);
+
         entity.Name = input.Name.Trim();
         entity.Amount = input.Amount;
         entity.Currency = input.Currency;
-        entity.AmountInBase = await _currency.ConvertToBaseAsync(input.Amount, input.Currency, input.Date);
         entity.CategoryId = input.CategoryId;
         entity.Date = input.Date;
+        entity.IsExtraordinary = input.IsExtraordinary;
+        entity.IsRefund = input.IsRefund;
         entity.Notes = string.IsNullOrWhiteSpace(input.Notes) ? null : input.Notes.Trim();
 
-        if (input.IsRecurring)
-        {
-            entity.Type = ExpenseType.Recurring;
-            entity.Frequency = input.Frequency;
-            entity.EndDate = input.EndDate;
-        }
-        else
-        {
-            entity.Type = ExpenseType.OneTime;
-            entity.Frequency = null;
-            entity.EndDate = null;
-        }
+        entity.AmountInBase = await _currency.ConvertToBaseAsync(input.Amount, input.Currency, input.Date);
+        entity.ExchangeRateUsed = await _currency.GetRateAsync(input.Currency, input.Date);
+
+        entity.PaymentMethod = input.PaymentMethod;
+        entity.AccountId = account.Id;
+        entity.ChargedAmount = await ChargedAmountAsync(account, input, entity.AmountInBase);
+    }
+
+    /// <summary>The account the expense was paid from, which has to match the way of paying.</summary>
+    private async Task<Account> ResolveOriginAsync(ExpenseInput input)
+    {
+        if (input.PaymentMethod == PaymentMethod.CreditCard)
+            throw new InvalidOperationException("Las tarjetas de crédito aún no están disponibles.");
+        if (input.PaymentMethod is not (PaymentMethod.BankAccount or PaymentMethod.Cash))
+            throw new InvalidOperationException("Indica con qué pagaste: una cuenta o efectivo.");
+        if (input.AccountId is not { } accountId)
+            throw new InvalidOperationException(input.PaymentMethod == PaymentMethod.Cash ? "Elige el efectivo con el que pagaste." : "Elige la cuenta con la que pagaste.");
+
+        var account = await _accounts.GetByIdAsync(accountId) ?? throw new InvalidOperationException("La cuenta no existe.");
+        var expectedType = input.PaymentMethod == PaymentMethod.Cash ? AccountType.Cash : AccountType.Bank;
+        if (account.AccountType != expectedType)
+            throw new InvalidOperationException(expectedType == AccountType.Cash
+                ? $"«{account.Name}» no es efectivo."
+                : $"«{account.Name}» no es una cuenta de banco.");
+        if (!account.IsActive)
+            throw new InvalidOperationException($"La cuenta «{account.Name}» está desactivada.");
+        if (input.Date < account.OpeningDate)
+            throw new InvalidOperationException($"La cuenta «{account.Name}» empieza el {account.OpeningDate:d}: no puede tener gastos anteriores.");
+
+        return account;
+    }
+
+    /// <summary>What the account was charged, only when its currency is not the one of the purchase (estimated when not given).</summary>
+    private async Task<decimal?> ChargedAmountAsync(Account account, ExpenseInput input, decimal amountInBase)
+    {
+        if (account.Currency == input.Currency)
+            return null;
+        if (input.ChargedAmount is { } given)
+            return given;
+
+        var rate = await _currency.GetRateAsync(account.Currency, input.Date);
+        return Math.Round(amountInBase / rate, 2, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>Links the expense to the occurrence it confirms, if any, once.</summary>
+    private async Task ApplyLinkAsync(Expense entity, ExpenseInput input)
+    {
+        if (input.RecurringExpenseId is not { } templateId)
+            return;
+
+        var template = await _recurring.GetByIdAsync(templateId)
+            ?? throw new InvalidOperationException("El gasto recurrente no existe.");
+        if (input.OccurrenceDate is not { } occurrence
+            || RecurrenceCalculator.GetOccurrences(template.StartDate, template.Frequency, template.EndDate, occurrence, occurrence).Count == 0)
+            throw new InvalidOperationException("Esa fecha no corresponde a una ocurrencia del gasto recurrente.");
+        if ((await _expenses.GetOccurrencesAsync(occurrence, occurrence)).Any(e => e.RecurringExpenseId == templateId))
+            throw new InvalidOperationException("Esa ocurrencia ya está confirmada.");
+
+        entity.RecurringExpenseId = templateId;
+        entity.OccurrenceDate = occurrence;
     }
 
     private static ExpenseDto ToDto(Expense e) => new()
@@ -267,12 +337,16 @@ public class ExpenseService
         Amount = e.Amount,
         Currency = e.Currency,
         AmountInBase = e.AmountInBase,
-        IsRecurring = e.Type == ExpenseType.Recurring,
+        ExchangeRateUsed = e.ExchangeRateUsed,
         Date = e.Date,
-        Frequency = e.Frequency,
-        EndDate = e.EndDate,
         CategoryId = e.CategoryId,
-        Notes = e.Notes,
-        IsActive = e.IsActive
+        PaymentMethod = e.PaymentMethod,
+        AccountId = e.AccountId,
+        ChargedAmount = e.ChargedAmount,
+        RecurringExpenseId = e.RecurringExpenseId,
+        OccurrenceDate = e.OccurrenceDate,
+        IsExtraordinary = e.IsExtraordinary,
+        IsRefund = e.IsRefund,
+        Notes = e.Notes
     };
 }

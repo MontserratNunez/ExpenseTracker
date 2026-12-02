@@ -30,6 +30,9 @@ public class FakeIncomeSourceRepository : FakeRepository<IncomeSource>, IIncomeS
         StartDate = source.StartDate,
         EndDate = source.EndDate,
         IsActive = source.IsActive,
+        DefaultAccountId = source.DefaultAccountId,
+        AutoConfirm = source.AutoConfirm,
+        CreatedAtUtc = source.CreatedAtUtc,
         Revisions = source.Revisions.Select(r => new IncomeSourceRevision
         {
             IncomeSourceId = source.Id,

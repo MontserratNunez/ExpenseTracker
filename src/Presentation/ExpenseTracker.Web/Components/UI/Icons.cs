@@ -22,6 +22,8 @@ public static class Icons
     public const string CollapseSidebar = "layout-sidebar";
     public const string BudgetActive = "pie-chart-fill";
     public const string Plans = "calendar-range";
+    public const string Confirm = "check2";
+    public const string Skip = "skip-forward";
     public const string Accounts = "safe2";
     public const string BankAccount = "bank2";
     public const string Cash = "cash";

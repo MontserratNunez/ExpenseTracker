@@ -1,0 +1,109 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.Expenses
+@using ExpenseTracker.Core.Application.DTOs.Settings
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+
+<SidePanel IsOpen="Visible" Title="@Title" OnClose="OnCancel">
+    <EditForm Model="Model" OnValidSubmit="OnSave" FormName="recurring-expense-form">
+        <OverlayBody>
+            <DataAnnotationsValidator />
+            <ErrorAlert Message="@Error" />
+
+            <InlineAlert>Cada vez que llegue su fecha te pedirá confirmar el monto real. Hasta entonces solo es una expectativa.</InlineAlert>
+
+            <AppInput Label="Nombre" Placeholder="Suscripción Netflix" @bind-Value="Model.Name" />
+
+            <MoneyInput Label="Monto" @bind-Amount="Model.Amount" @bind-Currency="Model.Currency" />
+
+            <AppSelect TValue="int" Label="Categoría" @bind-Value="Model.CategoryId">
+                <option value="0">Seleccione...</option>
+                @foreach (var category in Categories.Where(c => c.IsActive || c.Id == Model.CategoryId))
+                {
+                    <option value="@category.Id">@category.Name@(category.IsActive ? "" : " (inactiva)")</option>
+                }
+            </AppSelect>
+
+            <div class="form-grid">
+                <AppSelect TValue="Frequency" Label="Frecuencia" @bind-Value="Model.Frequency">
+                    @foreach (var frequency in Enum.GetValues<Frequency>())
+                    {
+                        <option value="@frequency">@UiLabels.FrequencyName(frequency)</option>
+                    }
+                </AppSelect>
+                <AppDate TValue="DateOnly" Label="Primera ocurrencia" @bind-Value="Model.StartDate" />
+            </div>
+            <AppDate TValue="DateOnly?" Label="Fin (opcional)" @bind-Value="Model.EndDate" />
+
+            <fieldset class="origin-choice">
+                <legend>¿Con qué se paga?</legend>
+                <div class="origin-choice__buttons" role="group" aria-label="¿Con qué se paga?">
+                    <button type="button" class="origin-choice__button" aria-pressed="@(Model.DefaultPaymentMethod == PaymentMethod.BankAccount ? "true" : "false")"
+                            @onclick="() => ChooseMethod(PaymentMethod.BankAccount)">
+                        <AppIcon Name="@Icons.BankAccount" Size="16" /> Cuenta
+                    </button>
+                    <button type="button" class="origin-choice__button" aria-pressed="@(Model.DefaultPaymentMethod == PaymentMethod.Cash ? "true" : "false")"
+                            @onclick="() => ChooseMethod(PaymentMethod.Cash)">
+                        <AppIcon Name="@Icons.Cash" Size="16" /> Efectivo
+                    </button>
+                </div>
+            </fieldset>
+
+            <AppSelect TValue="int?" Label="@(Model.DefaultPaymentMethod == PaymentMethod.Cash ? "Efectivo en" : "Cuenta")" @bind-Value="Model.DefaultAccountId">
+                @if (Choices.Count == 0)
+                {
+                    <option value="">No tienes ninguna: créala en Cuentas</option>
+                }
+                @foreach (var account in Choices)
+                {
+                    <option value="@account.Id">@account.Name (@account.Currency)</option>
+                }
+            </AppSelect>
+
+            <AppToggle Label="Confirmar automáticamente" @bind-Value="Model.AutoConfirm"
+                       Hint="Para lo que se cobra solo (una suscripción): se confirma con este monto cuando llega su fecha." />
+            <AppToggle Label="Activo" @bind-Value="Model.IsActive" />
+        </OverlayBody>
+        <OverlayFooter>
+            <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => OnCancel.InvokeAsync()">Cancelar</AppButton>
+            <AppButton Type="submit">Guardar</AppButton>
+        </OverlayFooter>
+    </EditForm>
+</SidePanel>
+
+@code {
+    [Parameter]
+    public bool Visible { get; set; }
+
+    [Parameter]
+    public string Title { get; set; } = "Gasto recurrente";
+
+    [Parameter, EditorRequired]
+    public RecurringExpenseInput Model { get; set; } = new();
+
+    [Parameter]
+    public List<CategoryDto> Categories { get; set; } = new();
+
+    [Parameter]
+    public List<AccountDto> Accounts { get; set; } = new();
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    [Parameter]
+    public EventCallback OnSave { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private AccountType WantedType => Model.DefaultPaymentMethod == PaymentMethod.Cash ? AccountType.Cash : AccountType.Bank;
+
+    private List<AccountDto> Choices => Accounts.Where(a => a.AccountType == WantedType).ToList();
+
+    private void ChooseMethod(PaymentMethod method)
+    {
+        Model.DefaultPaymentMethod = method;
+        if (Accounts.FirstOrDefault(a => a.Id == Model.DefaultAccountId)?.AccountType != WantedType)
+            Model.DefaultAccountId = Choices.FirstOrDefault()?.Id;
+    }
+}

@@ -12,17 +12,23 @@ public class AccountBalanceService
     private readonly IRepository<Account> _accounts;
     private readonly IRepository<Transfer> _transfers;
     private readonly IRepository<AccountAdjustment> _adjustments;
+    private readonly IRepository<Income> _incomes;
+    private readonly IRepository<Expense> _expenses;
     private readonly IDateProvider _dateProvider;
 
     public AccountBalanceService(
         IRepository<Account> accounts,
         IRepository<Transfer> transfers,
         IRepository<AccountAdjustment> adjustments,
+        IRepository<Income> incomes,
+        IRepository<Expense> expenses,
         IDateProvider dateProvider)
     {
         _accounts = accounts;
         _transfers = transfers;
         _adjustments = adjustments;
+        _incomes = incomes;
+        _expenses = expenses;
         _dateProvider = dateProvider;
     }
 
@@ -32,7 +38,9 @@ public class AccountBalanceService
         var accounts = await _accounts.ListAsync();
         var transfers = await _transfers.ListAsync();
         var adjustments = await _adjustments.ListAsync();
-        return Calculate(accounts, transfers, adjustments, date ?? _dateProvider.Today);
+        var incomes = await _incomes.ListAsync();
+        var expenses = await _expenses.ListAsync(e => e.AccountId != null);
+        return Calculate(accounts, transfers, adjustments, incomes, expenses, date ?? _dateProvider.Today);
     }
 
     public async Task<decimal> GetBalanceAsync(int accountId, DateOnly? date = null)
@@ -43,9 +51,13 @@ public class AccountBalanceService
             : throw new InvalidOperationException("La cuenta no existe.");
     }
 
-    /// <summary>Everything that moves an account, in one place for the statement to follow.</summary>
+    /// <summary>
+    /// Everything that moves an account, in one place for the statement to follow. An expense paid in cash or from a bank
+    /// takes money out (a refund gives it back); an income that arrived puts it in. Occurrences that are only expected move nothing.
+    /// </summary>
     public static Dictionary<int, decimal> Calculate(
-        IEnumerable<Account> accounts, IEnumerable<Transfer> transfers, IEnumerable<AccountAdjustment> adjustments, DateOnly date)
+        IEnumerable<Account> accounts, IEnumerable<Transfer> transfers, IEnumerable<AccountAdjustment> adjustments,
+        IEnumerable<Income> incomes, IEnumerable<Expense> expenses, DateOnly date)
     {
         var balances = accounts.ToDictionary(a => a.Id, a => a.OpeningBalance);
 
@@ -61,6 +73,18 @@ public class AccountBalanceService
         {
             if (balances.ContainsKey(adjustment.AccountId))
                 balances[adjustment.AccountId] += adjustment.Amount;
+        }
+
+        foreach (var income in incomes.Where(i => i.Date <= date))
+        {
+            if (balances.ContainsKey(income.AccountId))
+                balances[income.AccountId] += income.Amount;
+        }
+
+        foreach (var expense in expenses.Where(e => e.Date <= date && e.AccountId is not null))
+        {
+            if (balances.ContainsKey(expense.AccountId!.Value))
+                balances[expense.AccountId!.Value] += expense.AccountEffect;
         }
 
         return balances;

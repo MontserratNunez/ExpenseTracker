@@ -1,3 +1,4 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
 @using ExpenseTracker.Core.Application.DTOs.Incomes
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
@@ -50,6 +51,17 @@
 
             <AppToggle Label="Activa" @bind-Value="Model.IsActive" />
 
+            <AppSelect TValue="int?" Label="Cuenta donde entra" @bind-Value="Model.DefaultAccountId"
+                       Hint="La que se propone al confirmar cada ingreso.">
+                <option value="">Sin elegir</option>
+                @foreach (var account in Accounts)
+                {
+                    <option value="@account.Id">@account.Name (@account.Currency)</option>
+                }
+            </AppSelect>
+            <AppToggle Label="Confirmar automáticamente" @bind-Value="Model.AutoConfirm"
+                       Hint="Se confirma solo en esa cuenta cuando llega su fecha." />
+
             @if (PastWarning is not null)
             {
                 <InlineAlert Tone="InlineAlert.AlertTone.Warning" Class="mb-0">
@@ -88,6 +100,10 @@
     /// <summary>Set when saving would change past months: it has to be accepted.</summary>
     [Parameter]
     public string? PastWarning { get; set; }
+
+    /// <summary>Active accounts the income can arrive in.</summary>
+    [Parameter]
+    public List<AccountDto> Accounts { get; set; } = new();
 
     [Parameter]
     public string? Error { get; set; }

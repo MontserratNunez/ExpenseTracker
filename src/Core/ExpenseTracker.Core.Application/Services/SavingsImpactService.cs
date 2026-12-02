@@ -2,8 +2,6 @@ using ExpenseTracker.Core.Application.DTOs.Budget;
 using ExpenseTracker.Core.Application.DTOs.Expenses;
 using ExpenseTracker.Core.Application.Helpers;
 using ExpenseTracker.Core.Application.Interfaces;
-using ExpenseTracker.Core.Domain.Enums;
-using ExpenseTracker.Core.Domain.Helpers;
 
 namespace ExpenseTracker.Core.Application.Services;
 
@@ -15,14 +13,20 @@ public class SavingsImpactService
 {
     private readonly BudgetService _budget;
     private readonly IExpenseRepository _expenses;
+    private readonly IRecurringExpenseRepository _recurring;
     private readonly CurrencyService _currency;
     private readonly IDateProvider _dateProvider;
 
     public SavingsImpactService(
-        BudgetService budget, IExpenseRepository expenses, CurrencyService currency, IDateProvider dateProvider)
+        BudgetService budget,
+        IExpenseRepository expenses,
+        IRecurringExpenseRepository recurring,
+        CurrencyService currency,
+        IDateProvider dateProvider)
     {
         _budget = budget;
         _expenses = expenses;
+        _recurring = recurring;
         _currency = currency;
         _dateProvider = dateProvider;
     }
@@ -34,10 +38,6 @@ public class SavingsImpactService
         var today = _dateProvider.Today;
         var currentMonth = new DateOnly(today.Year, today.Month, 1);
         var month = new DateOnly(input.Date.Year, input.Date.Month, 1);
-
-        // A recurring expense that started before affects what is left of this month.
-        if (input.IsRecurring && month < currentMonth)
-            month = currentMonth;
         if (month < currentMonth)
             return result; // a closed month has nothing left to protect
 
@@ -47,36 +47,25 @@ public class SavingsImpactService
 
         var converter = await _currency.GetConverterAsync();
         var monthEnd = month.AddMonths(1).AddDays(-1);
+        bool InMonth(DateOnly date) => date >= month && date <= monthEnd;
 
-        // What an expense adds to the month, split like the ledger does.
-        (decimal Spent, decimal Pending) Contribution(
-            bool recurring, decimal amount, Currency currency, DateOnly date, Frequency? frequency, DateOnly? end, decimal? amountInBase)
-        {
-            if (!recurring)
-            {
-                return date >= month && date <= monthEnd
-                    ? (amountInBase ?? converter.ToBase(amount, currency, date), 0m)
-                    : (0m, 0m);
-            }
+        // What the expense adds: it was expected before when it confirms an occurrence of a recurring expense.
+        var added = InMonth(input.Date)
+            ? (input.IsRefund ? -1m : 1m) * converter.ToBase(input.Amount, input.Currency, input.Date)
+            : 0m;
 
-            if (frequency is null)
-                return (0m, 0m);
+        var expectedPending = 0m;
+        if (input.RecurringExpenseId is { } templateId && input.OccurrenceDate is { } occurrence && InMonth(occurrence)
+            && await _recurring.GetByIdAsync(templateId) is { } template)
+            expectedPending = converter.ToBase(template.Amount, template.Currency, occurrence);
 
-            var dates = RecurrenceCalculator.GetOccurrences(date, frequency.Value, end, month, monthEnd);
-            return (dates.Where(d => d <= today).Sum(d => converter.ToBase(amount, currency, d)),
-                    dates.Where(d => d > today).Sum(d => converter.ToBase(amount, currency, d)));
-        }
-
-        var added = Contribution(input.IsRecurring, input.Amount, input.Currency, input.Date, input.Frequency, input.EndDate, null);
         var old = editingId is { } id ? await _expenses.GetByIdAsync(id) : null;
-        var removed = old is null
-            ? (Spent: 0m, Pending: 0m)
-            : Contribution(old.Type == ExpenseType.Recurring, old.Amount, old.Currency, old.Date, old.Frequency, old.EndDate, old.AmountInBase);
+        var removed = old is not null && InMonth(old.Date) ? old.SignedAmountInBase : 0m;
 
         var after = SavingsReserveCalculator.Calculate(
             before.Income, before.Reserve,
-            before.Used - removed.Spent + added.Spent,
-            before.Pending - removed.Pending + added.Pending,
+            before.Used - removed + added,
+            before.Pending - expectedPending,
             status.AlertThresholdPercent);
 
         if (after.Income == 0m)

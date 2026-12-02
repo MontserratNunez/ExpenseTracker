@@ -9,11 +9,15 @@ public class ExpenseDto
     public decimal Amount { get; set; }
     public Currency Currency { get; set; }
     public decimal AmountInBase { get; set; }
-    public bool IsRecurring { get; set; }
+    public decimal ExchangeRateUsed { get; set; } = 1m;
     public DateOnly Date { get; set; }
-    public Frequency? Frequency { get; set; }
-    public DateOnly? EndDate { get; set; }
     public int CategoryId { get; set; }
+    public PaymentMethod PaymentMethod { get; set; }
+    public int? AccountId { get; set; }
+    public decimal? ChargedAmount { get; set; }
+    public int? RecurringExpenseId { get; set; }
+    public DateOnly? OccurrenceDate { get; set; }
+    public bool IsExtraordinary { get; set; }
+    public bool IsRefund { get; set; }
     public string? Notes { get; set; }
-    public bool IsActive { get; set; }
 }

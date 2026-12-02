@@ -25,7 +25,7 @@ public class FormsTests
         {
             ("/gastos", null, "Nuevo gasto", "Nuevo gasto", "form-gasto"),
             ("/ingresos", null, "Nueva fuente", "Nueva fuente de ingreso", "form-fuente-ingreso"),
-            ("/ingresos", "Ingresos únicos", "Nuevo ingreso", "Nuevo ingreso único", "form-ingreso-unico"),
+            ("/ingresos", "Ingresos del mes", "Nuevo ingreso", "Nuevo ingreso", "form-ingreso"),
             ("/deudas", null, "Nueva deuda", "Nueva deuda", "form-deuda"),
             ("/metas", null, "Nueva meta", "Nueva meta", "form-meta"),
             ("/plan", null, "Nuevo plan", "Nuevo plan", "form-plan"),

@@ -12,6 +12,7 @@ public class ForecastService
     private const int HistoryMonths = 3;
 
     private readonly IExpenseRepository _expenses;
+    private readonly IRecurringExpenseRepository _templates;
     private readonly IDebtRepository _debts;
     private readonly IRepository<Category> _categories;
     private readonly CurrencyService _currency;
@@ -21,6 +22,7 @@ public class ForecastService
 
     public ForecastService(
         IExpenseRepository expenses,
+        IRecurringExpenseRepository templates,
         IDebtRepository debts,
         IRepository<Category> categories,
         CurrencyService currency,
@@ -29,6 +31,7 @@ public class ForecastService
         IDateProvider dateProvider)
     {
         _expenses = expenses;
+        _templates = templates;
         _debts = debts;
         _categories = categories;
         _currency = currency;
@@ -75,7 +78,7 @@ public class ForecastService
         // month that are still unpaid, even when their due date has already passed.
         var includeUnpaidThisMonth = from > today && FirstOfMonth(from) == thisMonth;
 
-        var recurring = await _expenses.GetActiveRecurringAsync(from, to);
+        var recurring = await _templates.GetActiveAsync(from, to);
         var debts = await _debts.GetAllWithPaymentsAsync();
         var categories = (await _categories.ListAsync()).ToDictionary(c => c.Id);
         var converter = recurring.Count > 0 || debts.Count > 0 ? await _currency.GetConverterAsync() : null;
@@ -110,10 +113,10 @@ public class ForecastService
             };
 
             // Recurring expenses: every occurrence inside the window.
-            foreach (var expense in recurring.Where(e => e.Frequency is not null))
+            foreach (var expense in recurring)
             {
                 var dates = RecurrenceCalculator.GetOccurrences(
-                    expense.Date, expense.Frequency!.Value, expense.EndDate, windowStart, windowEnd);
+                    expense.StartDate, expense.Frequency, expense.EndDate, windowStart, windowEnd);
                 var count = dates.Count;
                 if (count == 0)
                     continue;
@@ -196,13 +199,16 @@ public class ForecastService
     private async Task<Dictionary<int, VariableRate>> GetHistoryMonthlyAmountsAsync(DateOnly thisMonth)
     {
         var historyFrom = thisMonth.AddMonths(-HistoryMonths);
-        var history = await _expenses.GetOneTimeByRangeAsync(historyFrom, thisMonth.AddDays(-1));
+        // Only what is variable: neither what comes from a recurring expense nor what was marked extraordinary.
+        var history = (await _expenses.GetByRangeAsync(historyFrom, thisMonth.AddDays(-1)))
+            .Where(e => e.RecurringExpenseId is null && !e.IsExtraordinary)
+            .ToList();
 
         return history
             .GroupBy(e => e.CategoryId)
             .ToDictionary(
                 g => g.Key,
-                g => new VariableRate { Monthly = g.Sum(e => e.AmountInBase) / HistoryMonths, Basis = VariableBasis.History });
+                g => new VariableRate { Monthly = g.Sum(e => e.SignedAmountInBase) / HistoryMonths, Basis = VariableBasis.History });
     }
 
     /// <summary>
@@ -211,7 +217,7 @@ public class ForecastService
     /// </summary>
     private static Dictionary<int, VariableRate> AddPlanRates(
         Dictionary<int, VariableRate> history, Dictionary<int, decimal> assigned,
-        List<Expense> recurring, CurrencyConverter? converter, DateOnly month)
+        List<RecurringExpense> recurring, CurrencyConverter? converter, DateOnly month)
     {
         var rates = new Dictionary<int, VariableRate>(history);
         foreach (var (categoryId, amount) in assigned)
@@ -220,8 +226,8 @@ public class ForecastService
                 continue;
 
             var covered = recurring
-                .Where(e => e.CategoryId == categoryId && e.Frequency is not null)
-                .Sum(e => RecurrenceCalculator.ToMonthlyAmount(converter!.ToBase(e.Amount, e.Currency, month), e.Frequency!.Value));
+                .Where(e => e.CategoryId == categoryId)
+                .Sum(e => RecurrenceCalculator.ToMonthlyAmount(converter!.ToBase(e.Amount, e.Currency, month), e.Frequency));
 
             var monthly = Math.Max(0m, amount - covered);
             if (monthly > 0)

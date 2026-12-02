@@ -2,6 +2,7 @@ using ExpenseTracker.Core.Application.DTOs.Expenses;
 using ExpenseTracker.Core.Application.Helpers;
 using ExpenseTracker.Core.Application.Interfaces;
 using ExpenseTracker.Core.Domain.Entities;
+using ExpenseTracker.Core.Domain.Enums;
 using ExpenseTracker.Core.Domain.Helpers;
 
 namespace ExpenseTracker.Core.Application.Services;
@@ -9,6 +10,8 @@ namespace ExpenseTracker.Core.Application.Services;
 /// <summary>
 /// Central service (rule 5.2): every movement of a month, as Spent or Pending.
 /// Used by Expenses, Dashboard, Plan and Forecast.
+/// Spent is what really happened. An occurrence of a recurring expense is only expected until it is confirmed:
+/// it counts as Pending (and "to confirm" once its date arrived); a skipped one counts for nothing.
 /// </summary>
 public class MonthlyLedgerService
 {
@@ -18,17 +21,20 @@ public class MonthlyLedgerService
     private const string DebtsCategoryIcon = "bank";
 
     private readonly IExpenseRepository _expenses;
+    private readonly IRecurringExpenseRepository _recurring;
     private readonly IDebtRepository _debts;
     private readonly CurrencyService _currency;
     private readonly IDateProvider _dateProvider;
 
     public MonthlyLedgerService(
         IExpenseRepository expenses,
+        IRecurringExpenseRepository recurring,
         IDebtRepository debts,
         CurrencyService currency,
         IDateProvider dateProvider)
     {
         _expenses = expenses;
+        _recurring = recurring;
         _debts = debts;
         _currency = currency;
         _dateProvider = dateProvider;
@@ -43,39 +49,41 @@ public class MonthlyLedgerService
         var to = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
         var today = _dateProvider.Today;
 
-        var oneTime = await _expenses.GetOneTimeByRangeAsync(from, to);
-        var recurring = await _expenses.GetActiveRecurringAsync(from, to);
+        var real = await _expenses.GetByRangeAsync(from, to);
+        var confirmed = await _expenses.GetOccurrencesAsync(from, to);
+        var templates = await _recurring.GetActiveAsync(from, to);
+        var skipped = await _recurring.GetSkippedAsync(from, to);
         var debts = await _debts.GetAllWithPaymentsAsync();
 
         // Rates are loaded once, and only when something needs converting. With everything in the
-        // base currency this costs a single query (the settings), keeping a month at 4 queries.
+        // base currency this costs a single query (the settings).
         CurrencyConverter? converter = null;
-        if (recurring.Count > 0 || debts.Count > 0)
+        if (templates.Count > 0 || debts.Count > 0)
         {
-            var currencies = recurring.Select(e => e.Currency).Concat(debts.Select(d => d.Currency));
+            var currencies = templates.Select(e => e.Currency).Concat(debts.Select(d => d.Currency));
             converter = await _currency.GetConverterAsync(currencies);
         }
 
         var items = new List<LedgerItem>();
 
-        foreach (var expense in oneTime)
+        foreach (var expense in real)
         {
-            items.Add(ToItem(expense, expense.Date, LedgerSource.OneTimeExpense, LedgerStatus.Spent, expense.AmountInBase));
+            items.Add(ToItem(expense));
         }
 
-        foreach (var expense in recurring)
+        // Occurrences that nobody confirmed or skipped are expected.
+        var handled = confirmed.Select(e => (e.RecurringExpenseId, e.OccurrenceDate))
+            .Concat(skipped.Where(s => s.RecurringExpenseId is not null).Select(s => (s.RecurringExpenseId, (DateOnly?)s.OccurrenceDate)))
+            .ToHashSet();
+
+        foreach (var template in templates)
         {
-            if (expense.Frequency is null)
-                continue;
-
-
-            var occurrences = RecurrenceCalculator.GetOccurrences(expense.Date, expense.Frequency.Value, expense.EndDate, from, to);
-            foreach (var date in occurrences)
+            foreach (var date in RecurrenceCalculator.GetOccurrences(template.StartDate, template.Frequency, template.EndDate, from, to))
             {
-                var status = date <= today ? LedgerStatus.Spent : LedgerStatus.Pending;
-                // Recurring expenses in a foreign currency use the rate in force on each date.
-                var amountInBase = converter!.ToBase(expense.Amount, expense.Currency, date);
-                items.Add(ToItem(expense, date, LedgerSource.RecurringExpense, status, amountInBase));
+                if (handled.Contains((template.Id, (DateOnly?)date)))
+                    continue;
+
+                items.Add(ToExpectedItem(template, date, today, converter!.ToBase(template.Amount, template.Currency, date)));
             }
         }
 
@@ -86,6 +94,56 @@ public class MonthlyLedgerService
 
         return items.OrderBy(i => i.Date).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
+
+    /// <summary>The month an occurrence is attributed to is the one of the date it was paid, not the one it was expected.</summary>
+    private static LedgerItem ToItem(Expense expense)
+    {
+        var sign = expense.IsRefund ? -1m : 1m;
+        return new LedgerItem
+        {
+            Date = expense.Date,
+            Name = expense.Name,
+            Source = expense.RecurringExpenseId is null ? LedgerSource.OneTimeExpense : LedgerSource.RecurringExpense,
+            Status = LedgerStatus.Spent,
+            SourceId = expense.Id,
+            CategoryId = expense.CategoryId,
+            CategoryName = expense.Category?.Name ?? NoCategoryName,
+            CategoryColor = expense.Category?.Color ?? "#6C757D",
+            CategoryIcon = expense.Category?.Icon,
+            Amount = sign * expense.Amount,
+            Currency = expense.Currency,
+            AmountInBase = sign * expense.AmountInBase,
+            PaymentMethod = expense.PaymentMethod,
+            AccountId = expense.AccountId,
+            IsRefund = expense.IsRefund,
+            IsExtraordinary = expense.IsExtraordinary,
+            RecurringExpenseId = expense.RecurringExpenseId,
+            OccurrenceDate = expense.OccurrenceDate,
+            Notes = expense.Notes
+        };
+    }
+
+    private static LedgerItem ToExpectedItem(RecurringExpense template, DateOnly date, DateOnly today, decimal amountInBase) => new()
+    {
+        Date = date,
+        Name = template.Name,
+        Source = LedgerSource.RecurringExpense,
+        Status = LedgerStatus.Pending,
+        SourceId = template.Id,
+        CategoryId = template.CategoryId,
+        CategoryName = template.Category?.Name ?? NoCategoryName,
+        CategoryColor = template.Category?.Color ?? "#6C757D",
+        CategoryIcon = template.Category?.Icon,
+        Amount = template.Amount,
+        Currency = template.Currency,
+        AmountInBase = amountInBase,
+        Frequency = template.Frequency,
+        PaymentMethod = template.DefaultPaymentMethod,
+        AccountId = template.DefaultAccountId,
+        RecurringExpenseId = template.Id,
+        OccurrenceDate = date,
+        State = date <= today ? OccurrenceState.ToConfirm : OccurrenceState.Scheduled
+    };
 
     // Registered payments are Spent. If the month has no payment for the debt, its installment
     // is Pending (only from the current month on, following the amortization schedule).
@@ -134,22 +192,4 @@ public class MonthlyLedgerService
             AmountInBase = converter.ToBase(installment.Payment, debt.Currency, installment.Date)
         });
     }
-
-    private static LedgerItem ToItem(Expense expense, DateOnly date, LedgerSource source, LedgerStatus status, decimal amountInBase) => new()
-    {
-        Date = date,
-        Name = expense.Name,
-        Source = source,
-        Status = status,
-        SourceId = expense.Id,
-        CategoryId = expense.CategoryId,
-        CategoryName = expense.Category?.Name ?? NoCategoryName,
-        CategoryColor = expense.Category?.Color ?? "#6C757D",
-        CategoryIcon = expense.Category?.Icon,
-        Amount = expense.Amount,
-        Currency = expense.Currency,
-        AmountInBase = amountInBase,
-        Frequency = source == LedgerSource.RecurringExpense ? expense.Frequency : null,
-        Notes = expense.Notes
-    };
 }

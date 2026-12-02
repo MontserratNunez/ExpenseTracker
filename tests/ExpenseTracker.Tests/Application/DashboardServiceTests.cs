@@ -23,13 +23,17 @@ public class DashboardServiceTests
     private readonly FakeRepository<UserSettings> _settings = new();
     private readonly FakeRepository<ExchangeRate> _rates = new();
     private readonly FakeIncomeSourceRepository _sources = new();
-    private readonly FakeRepository<OneTimeIncome> _oneTimeIncome = new();
     private readonly FakeRepository<BudgetAllocation> _allocations = new();
     private readonly FakeBudgetPlanRepository _plans = new();
     private readonly FakeRepository<Goal> _goals = new();
     private readonly FakeDebtRepository _debts = new();
     private readonly FakeExpenseRepository _expenses;
     private readonly FixedDateProvider _dates = new(new DateOnly(2026, 11, 18));
+    private readonly FakeRepository<SkippedOccurrence> _skipped = new();
+    private readonly FakeRepository<Account> _accounts = FakeAccounts.WithCash();
+    private readonly FakeRepository<Income> _incomes = new();
+    private FakeRecurringExpenseRepository? _recurringFake;
+    private FakeRecurringExpenseRepository _recurring => _recurringFake ??= new FakeRecurringExpenseRepository(_categories, _skipped);
     private readonly CurrencyService _currency;
     private readonly IncomeService _income;
     private readonly ExpenseService _expenseService;
@@ -52,13 +56,13 @@ public class DashboardServiceTests
         });
 
         _currency = new CurrencyService(_settings, _rates, _dates);
-        _income = new IncomeService(_sources, _oneTimeIncome, _plans, _currency, _dates);
-        var ledger = new MonthlyLedgerService(_expenses, _debts, _currency, _dates);
-        _expenseService = new ExpenseService(_expenses, _categories, _currency, ledger, _dates);
+        _income = new IncomeService(_sources, _incomes, _plans, _accounts, _skipped, _currency, _dates);
+        var ledger = new MonthlyLedgerService(_expenses, _recurring, _debts, _currency, _dates);
+        _expenseService = new ExpenseService(_expenses, _categories, _accounts, _recurring, _currency, ledger, _dates);
         _debtService = new DebtService(_debts, _currency, _dates);
         _budget = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
-        _goalService = new GoalService(_goals, _categories, _expenses, _currency, _budget, _dates);
-        var forecast = new ForecastService(_expenses, _debts, _categories, _currency, _budget, _income, _dates);
+        _goalService = new GoalService(_goals, _categories, _expenses, _budget, _dates);
+        var forecast = new ForecastService(_expenses, _recurring, _debts, _categories, _currency, _budget, _income, _dates);
         _service = new DashboardService(_income, ledger, _budget, _goalService, forecast, _dates);
     }
 
@@ -66,12 +70,14 @@ public class DashboardServiceTests
         => _income.CreateSourceAsync(new IncomeSourceInput { Name = "Sueldo", Amount = amount, StartDate = new DateOnly(2026, 1, 1) });
 
     private Task SpendAsync(string name, decimal amount, DateOnly date, int category = Food)
-        => _expenseService.CreateAsync(new ExpenseInput { Name = name, Amount = amount, Date = date, CategoryId = category });
+        => _expenseService.CreateAsync(new ExpenseInput { AccountId = FakeAccounts.CashId, Name = name, Amount = amount, Date = date, CategoryId = category });
 
-    private Task AddRecurringAsync(string name, decimal amount, DateOnly start, Frequency frequency, int category)
-        => _expenseService.CreateAsync(new ExpenseInput
+    private Task AddRecurringAsync(string name, decimal amount, DateOnly start, Frequency frequency, int category,
+        Currency currency = Currency.DOP, DateOnly? end = null)
+        => _recurring.AddAsync(new RecurringExpense
         {
-            Name = name, Amount = amount, Date = start, CategoryId = category, IsRecurring = true, Frequency = frequency
+            Name = name, Amount = amount, StartDate = start, CategoryId = category, Currency = currency,
+            Frequency = frequency, EndDate = end, IsActive = true
         });
 
     // ---------- Pie chart numbers (rule 5.3) ----------
@@ -80,7 +86,7 @@ public class DashboardServiceTests
     public async Task Month_WithEnunciadoData_GreenPlusRedPlusGrayEqualsIncome()
     {
         await AddIncomeAsync(60_000m);
-        await _income.CreateOneTimeAsync(new OneTimeIncomeInput { Description = "Bono", Amount = 5_000m, Date = new DateOnly(2026, 11, 5) });
+        await _income.CreateAsync(new IncomeInput { Description = "Bono", Amount = 5_000m, AccountId = FakeAccounts.CashId, Date = new DateOnly(2026, 11, 5) });
         await SpendAsync("Supermercado", 4_885.40m, new DateOnly(2026, 11, 3));
         await SpendAsync("Supermercado", 700m, new DateOnly(2026, 11, 10));
         await SpendAsync("Cine", 381.20m, new DateOnly(2026, 11, 12), Outings);

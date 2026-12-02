@@ -12,6 +12,8 @@ public class AccountService
     private readonly IRepository<Account> _accounts;
     private readonly IRepository<Transfer> _transfers;
     private readonly IRepository<AccountAdjustment> _adjustments;
+    private readonly IRepository<Income> _incomes;
+    private readonly IRepository<Expense> _expenses;
     private readonly CurrencyService _currency;
     private readonly IDateProvider _dateProvider;
 
@@ -19,24 +21,33 @@ public class AccountService
         IRepository<Account> accounts,
         IRepository<Transfer> transfers,
         IRepository<AccountAdjustment> adjustments,
+        IRepository<Income> incomes,
+        IRepository<Expense> expenses,
         CurrencyService currency,
         IDateProvider dateProvider)
     {
         _accounts = accounts;
         _transfers = transfers;
         _adjustments = adjustments;
+        _incomes = incomes;
+        _expenses = expenses;
         _currency = currency;
         _dateProvider = dateProvider;
+    }
+
+    private sealed class Data
+    {
+        public List<Account> Accounts { get; init; } = new();
+        public List<Transfer> Transfers { get; init; } = new();
+        public List<AccountAdjustment> Adjustments { get; init; } = new();
+        public List<Income> Incomes { get; init; } = new();
+        public List<Expense> Expenses { get; init; } = new();
     }
 
     // ---------- Queries ----------
 
     /// <summary>Active accounts first, then by type and name, each with its balance today.</summary>
-    public async Task<List<AccountDto>> ListAsync()
-    {
-        var (accounts, transfers, adjustments) = await LoadAllAsync();
-        return await ToDtosAsync(accounts, transfers, adjustments);
-    }
+    public async Task<List<AccountDto>> ListAsync() => await ToDtosAsync(await LoadAllAsync());
 
     public async Task<AccountDto?> GetByIdAsync(int id)
         => (await ListAsync()).FirstOrDefault(a => a.Id == id);
@@ -61,10 +72,10 @@ public class AccountService
     /// <summary>The account as a bank statement: every movement with the balance it leaves, newest first.</summary>
     public async Task<StatementDto> GetStatementAsync(int accountId, StatementFilter filter = StatementFilter.All)
     {
-        var (accounts, transfers, adjustments) = await LoadAllAsync();
-        var account = accounts.FirstOrDefault(a => a.Id == accountId)
+        var data = await LoadAllAsync();
+        var account = data.Accounts.FirstOrDefault(a => a.Id == accountId)
             ?? throw new InvalidOperationException("La cuenta no existe.");
-        var names = accounts.ToDictionary(a => a.Id);
+        var names = data.Accounts.ToDictionary(a => a.Id);
 
         var lines = new List<(StatementLineDto Line, int Order)>
         {
@@ -75,7 +86,7 @@ public class AccountService
             }, 0)
         };
 
-        foreach (var t in transfers.Where(t => t.FromAccountId == accountId || t.ToAccountId == accountId))
+        foreach (var t in data.Transfers.Where(t => t.FromAccountId == accountId || t.ToAccountId == accountId))
         {
             var outgoing = t.FromAccountId == accountId;
             var other = names.GetValueOrDefault(outgoing ? t.ToAccountId : t.FromAccountId);
@@ -94,7 +105,7 @@ public class AccountService
             }, 1));
         }
 
-        foreach (var a in adjustments.Where(a => a.AccountId == accountId))
+        foreach (var a in data.Adjustments.Where(a => a.AccountId == accountId))
         {
             lines.Add((new StatementLineDto
             {
@@ -103,8 +114,29 @@ public class AccountService
             }, 2));
         }
 
+        foreach (var i in data.Incomes.Where(i => i.AccountId == accountId))
+        {
+            lines.Add((new StatementLineDto
+            {
+                Date = i.Date, Kind = StatementKind.Income, Description = $"Ingreso: {i.Description}",
+                Amount = i.Amount, MovementId = i.Id
+            }, 3));
+        }
+
+        foreach (var e in data.Expenses.Where(e => e.AccountId == accountId))
+        {
+            lines.Add((new StatementLineDto
+            {
+                Date = e.Date,
+                Kind = e.IsRefund ? StatementKind.Refund : StatementKind.Expense,
+                Description = e.IsRefund ? $"Devolución: {e.Name}" : $"Gasto: {e.Name}",
+                Amount = e.AccountEffect,
+                MovementId = e.Id
+            }, 4));
+        }
+
         // Oldest first to add up, with the opening balance leading its day.
-        var ordered = lines.OrderBy(l => l.Line.Date).ThenBy(l => l.Order).ThenBy(l => l.Line.MovementId).Select(l => l.Line).ToList();
+        var ordered = lines.Where(l => l.Line.Date <= _dateProvider.Today).OrderBy(l => l.Line.Date).ThenBy(l => l.Order).ThenBy(l => l.Line.MovementId).Select(l => l.Line).ToList();
         decimal running = 0m;
         foreach (var line in ordered)
         {
@@ -112,17 +144,20 @@ public class AccountService
             line.BalanceAfter = running;
         }
 
+        // The balance shown is today's: what is dated later is not in it yet.
         ordered.Reverse();
         var shown = filter switch
         {
             StatementFilter.Transfers => ordered.Where(l => l.Kind is StatementKind.TransferIn or StatementKind.TransferOut),
             StatementFilter.Adjustments => ordered.Where(l => l.Kind == StatementKind.Adjustment),
+            StatementFilter.Incomes => ordered.Where(l => l.Kind == StatementKind.Income),
+            StatementFilter.Expenses => ordered.Where(l => l.Kind is StatementKind.Expense or StatementKind.Refund),
             _ => ordered.AsEnumerable()
         };
 
         return new StatementDto
         {
-            Account = (await ToDtosAsync(accounts, transfers, adjustments)).Single(a => a.Id == accountId),
+            Account = (await ToDtosAsync(data)).Single(a => a.Id == accountId),
             Lines = shown.ToList()
         };
     }
@@ -181,8 +216,7 @@ public class AccountService
     public async Task DeleteAsync(int id)
     {
         var entity = await _accounts.GetByIdAsync(id) ?? throw new InvalidOperationException("La cuenta no existe.");
-        if ((await _transfers.ListAsync(t => t.FromAccountId == id || t.ToAccountId == id)).Count > 0
-            || (await _adjustments.ListAsync(a => a.AccountId == id)).Count > 0)
+        if ((await GetByIdAsync(id))!.HasMovements)
             throw new InvalidOperationException("La cuenta tiene movimientos y no se puede eliminar. Desactívala para conservar su historial.");
 
         await _accounts.DeleteAsync(entity);
@@ -195,33 +229,41 @@ public class AccountService
         AccountType = AccountType.Cash,
         Purpose = AccountPurpose.Operating,
         Currency = currency,
-        OpeningDate = today
+        OpeningDate = new DateOnly(today.Year - 1, 1, 1)   // opens early: nobody loses the chance to register last month's expenses
     };
 
     // ---------- Helpers ----------
 
-    private async Task<(List<Account> Accounts, List<Transfer> Transfers, List<AccountAdjustment> Adjustments)> LoadAllAsync()
-        => (await _accounts.ListAsync(), await _transfers.ListAsync(), await _adjustments.ListAsync());
+    private async Task<Data> LoadAllAsync() => new()
+    {
+        Accounts = await _accounts.ListAsync(),
+        Transfers = await _transfers.ListAsync(),
+        Adjustments = await _adjustments.ListAsync(),
+        Incomes = await _incomes.ListAsync(),
+        Expenses = await _expenses.ListAsync(e => e.AccountId != null)
+    };
 
-    private async Task<List<AccountDto>> ToDtosAsync(List<Account> accounts, List<Transfer> transfers, List<AccountAdjustment> adjustments)
+    private async Task<List<AccountDto>> ToDtosAsync(Data data)
     {
         var today = _dateProvider.Today;
-        var balances = AccountBalanceService.Calculate(accounts, transfers, adjustments, today);
-        var used = transfers.SelectMany(t => new[] { t.FromAccountId, t.ToAccountId })
-            .Concat(adjustments.Select(a => a.AccountId))
+        var balances = AccountBalanceService.Calculate(data.Accounts, data.Transfers, data.Adjustments, data.Incomes, data.Expenses, today);
+        var used = data.Transfers.SelectMany(t => new[] { t.FromAccountId, t.ToAccountId })
+            .Concat(data.Adjustments.Select(a => a.AccountId))
+            .Concat(data.Incomes.Select(i => i.AccountId))
+            .Concat(data.Expenses.Where(e => e.AccountId is not null).Select(e => e.AccountId!.Value))
             .ToHashSet();
 
         CurrencyConverter? converter = null;
         try
         {
-            converter = await _currency.GetConverterAsync(accounts.Select(a => a.Currency));
+            converter = await _currency.GetConverterAsync(data.Accounts.Select(a => a.Currency));
         }
         catch (InvalidOperationException)
         {
             // Without rates the balances still show in their own currency.
         }
 
-        return accounts
+        return data.Accounts
             .OrderByDescending(a => a.IsActive)
             .ThenBy(a => a.AccountType)
             .ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)

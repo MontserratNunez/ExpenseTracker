@@ -17,6 +17,8 @@ public class AccountServiceTests
     private readonly FakeRepository<Account> _accounts = new();
     private readonly FakeRepository<Transfer> _transfers = new();
     private readonly FakeRepository<AccountAdjustment> _adjustments = new();
+    private readonly FakeRepository<Income> _incomes = new();
+    private readonly FakeRepository<Expense> _expenses = new();
     private readonly FakeRepository<ExchangeRate> _rates = new();
     private readonly FixedDateProvider _dates = new(Today);
     private readonly CurrencyService _currency;
@@ -28,8 +30,8 @@ public class AccountServiceTests
         var settings = new FakeRepository<UserSettings>();
         settings.Items.Add(new UserSettings { Id = 1, BaseCurrency = Currency.DOP });
         _currency = new CurrencyService(settings, _rates, _dates);
-        var balances = new AccountBalanceService(_accounts, _transfers, _adjustments, _dates);
-        _service = new AccountService(_accounts, _transfers, _adjustments, _currency, _dates);
+        var balances = new AccountBalanceService(_accounts, _transfers, _adjustments, _incomes, _expenses, _dates);
+        _service = new AccountService(_accounts, _transfers, _adjustments, _incomes, _expenses, _currency, _dates);
         _movements = new AccountMovementService(_accounts, _transfers, _adjustments, balances, _dates);
     }
 
@@ -62,7 +64,7 @@ public class AccountServiceTests
         var bank = await AddAsync("Banco X", 10_000m);
         var wallet = await AddAsync("Billetera", 0m, AccountType.Cash);
         await _movements.TransferAsync(new TransferInput { FromAccountId = bank, ToAccountId = wallet, AmountFrom = 2_000m, Date = new DateOnly(2026, 11, 20) });
-        var balances = new AccountBalanceService(_accounts, _transfers, _adjustments, _dates);
+        var balances = new AccountBalanceService(_accounts, _transfers, _adjustments, _incomes, _expenses, _dates);
 
         Assert.Equal(10_000m, await balances.GetBalanceAsync(bank, new DateOnly(2026, 11, 19)));
         Assert.Equal(8_000m, await balances.GetBalanceAsync(bank, new DateOnly(2026, 11, 20)));

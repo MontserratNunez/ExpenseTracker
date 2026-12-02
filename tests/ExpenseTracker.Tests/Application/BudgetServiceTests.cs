@@ -20,12 +20,16 @@ public class BudgetServiceTests
     private readonly FakeRepository<UserSettings> _settings = new();
     private readonly FakeRepository<ExchangeRate> _rates = new();
     private readonly FakeIncomeSourceRepository _sources = new();
-    private readonly FakeRepository<OneTimeIncome> _oneTime = new();
     private readonly FakeRepository<BudgetAllocation> _allocations = new();
     private readonly FakeBudgetPlanRepository _plans = new();
     private readonly FakeDebtRepository _debts = new();
     private readonly FakeExpenseRepository _expenses;
     private readonly FixedDateProvider _dates = new(new DateOnly(2026, 11, 10));
+    private readonly FakeRepository<SkippedOccurrence> _skipped = new();
+    private readonly FakeRepository<Account> _accounts = FakeAccounts.WithCash();
+    private readonly FakeRepository<Income> _incomes = new();
+    private FakeRecurringExpenseRepository? _recurringFake;
+    private FakeRecurringExpenseRepository _recurring => _recurringFake ??= new FakeRecurringExpenseRepository(_categories, _skipped);
     private readonly IncomeService _income;
     private readonly ExpenseService _expenseService;
     private readonly DebtService _debtService;
@@ -44,9 +48,9 @@ public class BudgetServiceTests
         });
 
         var currency = new CurrencyService(_settings, _rates, _dates);
-        _income = new IncomeService(_sources, _oneTime, _plans, currency, _dates);
-        var ledger = new MonthlyLedgerService(_expenses, _debts, currency, _dates);
-        _expenseService = new ExpenseService(_expenses, _categories, currency, ledger, _dates);
+        _income = new IncomeService(_sources, _incomes, _plans, _accounts, _skipped, currency, _dates);
+        var ledger = new MonthlyLedgerService(_expenses, _recurring, _debts, currency, _dates);
+        _expenseService = new ExpenseService(_expenses, _categories, _accounts, _recurring, currency, ledger, _dates);
         _debtService = new DebtService(_debts, currency, _dates);
         _service = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
     }
@@ -54,8 +58,16 @@ public class BudgetServiceTests
     private Task AddSalaryAsync(string name, decimal amount)
         => _income.CreateSourceAsync(new IncomeSourceInput { Name = name, Amount = amount, StartDate = new DateOnly(2026, 1, 1) });
 
+    private Task AddRecurringAsync(string name, decimal amount, DateOnly start, Frequency frequency, int category,
+        Currency currency = Currency.DOP, DateOnly? end = null)
+        => _recurring.AddAsync(new RecurringExpense
+        {
+            Name = name, Amount = amount, StartDate = start, CategoryId = category, Currency = currency,
+            Frequency = frequency, EndDate = end, IsActive = true
+        });
+
     private Task SpendAsync(string name, decimal amount, DateOnly date, int category = Food)
-        => _expenseService.CreateAsync(new ExpenseInput { Name = name, Amount = amount, Date = date, CategoryId = category });
+        => _expenseService.CreateAsync(new ExpenseInput { AccountId = FakeAccounts.CashId, Name = name, Amount = amount, Date = date, CategoryId = category });
 
     private async Task<CategoryPlanDto> FoodStatusAsync(int year = 2026, int month = 11)
         => (await _service.GetPlanStatusAsync(year, month)).Categories.Single(c => c.CategoryId == Food);
@@ -126,11 +138,7 @@ public class BudgetServiceTests
     {
         _plans.Allocate(Food, 10_000m);
         await SpendAsync("Super", 3_000m, new DateOnly(2026, 11, 5));
-        await _expenseService.CreateAsync(new ExpenseInput
-        {
-            Name = "Plan de comidas", Amount = 1_500m, CategoryId = Food, IsRecurring = true,
-            Frequency = Frequency.Monthly, Date = new DateOnly(2026, 1, 25)
-        });
+        await AddRecurringAsync("Plan de comidas", 1_500m, new DateOnly(2026, 1, 25), Frequency.Monthly, Food);
 
         var food = await FoodStatusAsync();
 
@@ -161,11 +169,7 @@ public class BudgetServiceTests
     {
         _plans.Allocate(Food, 20_000m);
         await SpendAsync("Super", 1_000m, new DateOnly(2026, 11, 5));
-        await _expenseService.CreateAsync(new ExpenseInput
-        {
-            Name = "Almuerzos", Amount = 2_000m, CategoryId = Food, IsRecurring = true,
-            Frequency = Frequency.Monthly, Date = new DateOnly(2026, 1, 28)
-        });
+        await AddRecurringAsync("Almuerzos", 2_000m, new DateOnly(2026, 1, 28), Frequency.Monthly, Food);
 
         var food = await FoodStatusAsync();
 

@@ -8,17 +8,20 @@ public class CategoryService
 {
     private readonly IRepository<Category> _categories;
     private readonly IRepository<Expense> _expenses;
+    private readonly IRepository<RecurringExpense> _recurring;
     private readonly IRepository<BudgetAllocation> _allocations;
     private readonly IRepository<Goal> _goals;
 
     public CategoryService(
         IRepository<Category> categories,
         IRepository<Expense> expenses,
+        IRepository<RecurringExpense> recurring,
         IRepository<BudgetAllocation> allocations,
         IRepository<Goal> goals)
     {
         _categories = categories;
         _expenses = expenses;
+        _recurring = recurring;
         _allocations = allocations;
         _goals = goals;
     }
@@ -87,6 +90,8 @@ public class CategoryService
     private async Task<bool> IsInUseAsync(int categoryId)
     {
         if ((await _expenses.ListAsync(e => e.CategoryId == categoryId)).Count > 0)
+            return true;
+        if ((await _recurring.ListAsync(r => r.CategoryId == categoryId)).Count > 0)
             return true;
         if ((await _allocations.ListAsync(a => a.CategoryId == categoryId)).Count > 0)
             return true;

@@ -1,5 +1,6 @@
 using AngleSharp.Dom;
 using Bunit;
+using ExpenseTracker.Core.Application.DTOs.Accounts;
 using ExpenseTracker.Core.Application.DTOs.Budget;
 using ExpenseTracker.Core.Application.DTOs.Debts;
 using ExpenseTracker.Core.Application.DTOs.Expenses;
@@ -37,6 +38,13 @@ public class MigratedFormsTests : UiTestContext
         new() { Id = 3, Name = "Vieja", Color = "#999999", IsActive = false }
     };
 
+    private static readonly List<AccountDto> Accounts = new()
+    {
+        new() { Id = 1, Name = "Efectivo", AccountType = AccountType.Cash, Currency = Currency.DOP, IsActive = true },
+        new() { Id = 2, Name = "Banco X", AccountType = AccountType.Bank, Currency = Currency.DOP, IsActive = true },
+        new() { Id = 3, Name = "Banco USD", AccountType = AccountType.Bank, Currency = Currency.USD, IsActive = true }
+    };
+
     // ---- helpers: find a control by its visible label, as a person would ----
 
     private static IElement Control(IRenderedComponent<IComponent> cut, string label)
@@ -61,6 +69,7 @@ public class MigratedFormsTests : UiTestContext
             .Add(f => f.IsEditing, editing)
             .Add(f => f.Model, model ?? new ExpenseInput { Date = new DateOnly(2026, 11, 18) })
             .Add(f => f.Categories, Categories)
+            .Add(f => f.Accounts, Accounts)
             .Add(f => f.OnSave, OnSave)
             .Add(f => f.OnCancel, OnCancel)
             .Add(f => f.OnDelete, OnDelete));
@@ -68,7 +77,7 @@ public class MigratedFormsTests : UiTestContext
     [Fact]
     public void ExpenseForm_FilledIn_SavesTheValuesTheUserTyped()
     {
-        var model = new ExpenseInput { Date = new DateOnly(2026, 11, 18) };
+        var model = new ExpenseInput { Date = new DateOnly(2026, 11, 18), AccountId = 1 };
         var cut = RenderExpense(model);
 
         Fill(cut, "Nombre", "Supermercado");
@@ -85,7 +94,8 @@ public class MigratedFormsTests : UiTestContext
         Assert.Equal(1, model.CategoryId);
         Assert.Equal(new DateOnly(2026, 11, 3), model.Date);
         Assert.Equal("Compra semanal", model.Notes);
-        Assert.False(model.IsRecurring);
+        Assert.Equal(PaymentMethod.Cash, model.PaymentMethod);
+        Assert.Equal(1, model.AccountId);
     }
 
     [Fact]
@@ -121,26 +131,27 @@ public class MigratedFormsTests : UiTestContext
     }
 
     [Fact]
-    public void ExpenseForm_Recurring_RevealsFrequencyAndEndDate_AndRelabelsTheDate()
+    public void ExpenseForm_Origin_OffersTheAccountsOfTheChosenWay_AndAsksForTheChargedAmountWhenTheCurrencyDiffers()
     {
-        var model = new ExpenseInput { Date = new DateOnly(2026, 11, 18), Name = "Netflix", Amount = 10, CategoryId = 1 };
+        var model = new ExpenseInput { Date = new DateOnly(2026, 11, 18), Name = "Amazon", Amount = 6_000, CategoryId = 1, AccountId = 1 };
         var cut = RenderExpense(model);
-        Assert.DoesNotContain(cut.FindAll("label"), l => l.TextContent.Trim() == "Frecuencia");
+        Assert.Equal(new[] { "Efectivo (DOP)" }, Control(cut, "Efectivo en").QuerySelectorAll("option").Select(o => o.TextContent.Trim()));
+        Assert.DoesNotContain(cut.FindAll("label"), l => l.TextContent.Trim().StartsWith("Monto cobrado"));
 
-        Control(cut, "Es recurrente").Change(true);
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "Cuenta").Click();
 
-        Assert.True(model.IsRecurring);
-        Assert.Contains(cut.FindAll("label"), l => l.TextContent.Trim() == "Primera ocurrencia");
-        var options = Control(cut, "Frecuencia").QuerySelectorAll("option").Select(o => o.TextContent).ToList();
-        Assert.Equal(new[] { "Semanal", "Quincenal", "Mensual", "Trimestral", "Semestral", "Anual" }, options);
+        Assert.Equal(PaymentMethod.BankAccount, model.PaymentMethod);
+        Assert.Equal(2, model.AccountId);   // the first bank account
+        Assert.Equal(new[] { "Banco X (DOP)", "Banco USD (USD)" }, Control(cut, "Cuenta").QuerySelectorAll("option").Select(o => o.TextContent.Trim()));
 
-        Fill(cut, "Frecuencia", "Monthly");
-        Fill(cut, "Fin (opcional)", "2027-06-30");
+        Fill(cut, "Cuenta", "3");
+        Assert.Contains(cut.FindAll("label"), l => l.TextContent.Trim() == "Monto cobrado (USD)");
+        Fill(cut, "Monto cobrado (USD)", "100");
         Submit(cut);
 
         Assert.Equal(1, saved);
-        Assert.Equal(Frequency.Monthly, model.Frequency);
-        Assert.Equal(new DateOnly(2027, 6, 30), model.EndDate);
+        Assert.Equal(3, model.AccountId);
+        Assert.Equal(100m, model.ChargedAmount);
     }
 
     [Fact]
@@ -191,7 +202,7 @@ public class MigratedFormsTests : UiTestContext
         Assert.Empty(RenderDebt(new DebtInput()).FindAll(".inline-alert--danger"));
         Assert.Empty(RenderGoal(new GoalInput()).FindAll(".inline-alert--danger"));
         Assert.Empty(Render<IncomeSourceForm>(p => p.Add(f => f.Visible, true).Add(f => f.Model, new IncomeSourceInput())).FindAll(".inline-alert--danger"));
-        Assert.Empty(Render<OneTimeIncomeForm>(p => p.Add(f => f.Visible, true).Add(f => f.Model, new OneTimeIncomeInput())).FindAll(".inline-alert--danger"));
+        Assert.Empty(Render<IncomeForm>(p => p.Add(f => f.Visible, true).Add(f => f.Model, new IncomeInput())).FindAll(".inline-alert--danger"));
         Assert.Empty(Render<DebtPaymentForm>(p => p.Add(f => f.Visible, true).Add(f => f.Model, new DebtPaymentInput())).FindAll(".inline-alert--danger"));
     }
 
@@ -218,7 +229,7 @@ public class MigratedFormsTests : UiTestContext
         Assert.Empty(cut.Markup.Trim());
     }
 
-    // ================= IncomeSourceForm / OneTimeIncomeForm =================
+    // ================= IncomeSourceForm / IncomeForm =================
 
     [Fact]
     public void IncomeSourceForm_FilledIn_Saves()
@@ -259,19 +270,33 @@ public class MigratedFormsTests : UiTestContext
     }
 
     [Fact]
-    public void OneTimeIncomeForm_FilledIn_Saves()
+    public void IncomeForm_FilledIn_Saves_InTheAccountItEntered()
     {
-        var model = new OneTimeIncomeInput { Date = new DateOnly(2026, 11, 5) };
-        var cut = Render<OneTimeIncomeForm>(p => p
-            .Add(f => f.Visible, true).Add(f => f.Model, model).Add(f => f.OnSave, OnSave));
+        var model = new IncomeInput { Date = new DateOnly(2026, 11, 5) };
+        var cut = Render<IncomeForm>(p => p
+            .Add(f => f.Visible, true).Add(f => f.Model, model).Add(f => f.Accounts, Accounts).Add(f => f.OnSave, OnSave));
 
         Fill(cut, "Descripción", "Bono");
+        Fill(cut, "Cuenta de destino", "2");
         Fill(cut, "Monto", "5,000");
         Submit(cut);
 
         Assert.Equal(1, saved);
         Assert.Equal("Bono", model.Description);
+        Assert.Equal(2, model.AccountId);
         Assert.Equal(5000m, model.Amount);
+    }
+
+    [Fact]
+    public void IncomeForm_WithoutAnAccount_AsksForIt()
+    {
+        var cut = Render<IncomeForm>(p => p
+            .Add(f => f.Visible, true).Add(f => f.Model, new IncomeInput { Description = "Bono", Amount = 10 }).Add(f => f.Accounts, Accounts).Add(f => f.OnSave, OnSave));
+
+        Submit(cut);
+
+        Assert.Equal(0, saved);
+        cut.WaitForAssertion(() => Assert.Contains("Elige la cuenta donde entró.", Errors(cut)));
     }
 
     // ================= DebtForm / DebtPaymentForm =================

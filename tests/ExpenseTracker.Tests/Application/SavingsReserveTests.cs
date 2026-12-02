@@ -32,12 +32,14 @@ public class SavingsReserveTests
         var expenses = new FakeExpenseRepository(categories);
         var currency = new CurrencyService(settings, new FakeRepository<ExchangeRate>(), _dates);
 
-        _income = new IncomeService(_sources, new FakeRepository<OneTimeIncome>(), _plans, currency, _dates);
-        var ledger = new MonthlyLedgerService(expenses, new FakeDebtRepository(), currency, _dates);
-        _expenseService = new ExpenseService(expenses, categories, currency, ledger, _dates);
+        var recurring = new FakeRecurringExpenseRepository(categories, new FakeRepository<SkippedOccurrence>());
+        var accounts = FakeAccounts.WithCash();
+        _income = new IncomeService(_sources, new FakeRepository<Income>(), _plans, accounts, new FakeRepository<SkippedOccurrence>(), currency, _dates);
+        var ledger = new MonthlyLedgerService(expenses, recurring, new FakeDebtRepository(), currency, _dates);
+        _expenseService = new ExpenseService(expenses, categories, accounts, recurring, currency, ledger, _dates);
         _planService = new BudgetPlanService(_plans, categories, _sources, _income, _dates);
         _budget = new BudgetService(_plans, categories, expenses, ledger, _income, _dates);
-        _impact = new SavingsImpactService(_budget, expenses, currency, _dates);
+        _impact = new SavingsImpactService(_budget, expenses, recurring, currency, _dates);
     }
 
     private Task SalaryAsync(decimal amount = 30_000m)
@@ -51,7 +53,7 @@ public class SavingsReserveTests
         });
 
     private static ExpenseInput Expense(decimal amount, DateOnly? date = null)
-        => new() { Name = "Gasto", Amount = amount, CategoryId = Food, Date = date ?? new DateOnly(2026, 11, 5) };
+        => new() { AccountId = FakeAccounts.CashId, Name = "Gasto", Amount = amount, CategoryId = Food, Date = date ?? new DateOnly(2026, 11, 5) };
 
     private async Task<SavingsStatusDto> SavingsAsync(int month = 11)
         => (await _budget.GetPlanStatusAsync(2026, month)).Savings!;

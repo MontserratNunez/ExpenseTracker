@@ -21,19 +21,29 @@ public class ExpenseInput
     [Display(Name = "Categoría")]
     public int CategoryId { get; set; }
 
-    /// <summary>Date of a one-time expense, or first occurrence of a recurring one.</summary>
     [Display(Name = "Fecha")]
     public DateOnly Date { get; set; }
 
-    [Display(Name = "Es recurrente")]
-    public bool IsRecurring { get; set; }
+    // ----- What it was paid with: always required for a new expense -----
 
-    /// <summary>Required when <see cref="IsRecurring"/> is true.</summary>
-    [Display(Name = "Frecuencia")]
-    public Frequency? Frequency { get; set; }
+    public PaymentMethod PaymentMethod { get; set; } = PaymentMethod.Cash;
 
-    [Display(Name = "Fecha de fin")]
-    public DateOnly? EndDate { get; set; }
+    /// <summary>The bank account or the cash.</summary>
+    public int? AccountId { get; set; }
+
+    /// <summary>What the account was charged when its currency is not the one of the purchase. Empty: it is estimated.</summary>
+    public decimal? ChargedAmount { get; set; }
+
+    // ----- When it confirms an expected occurrence -----
+
+    public int? RecurringExpenseId { get; set; }
+    public DateOnly? OccurrenceDate { get; set; }
+
+    [Display(Name = "Gasto extraordinario")]
+    public bool IsExtraordinary { get; set; }
+
+    [Display(Name = "Es una devolución")]
+    public bool IsRefund { get; set; }
 
     [StringLength(500, ErrorMessage = "Las notas no pueden superar {1} caracteres.")]
     [Display(Name = "Notas")]

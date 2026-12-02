@@ -16,6 +16,9 @@ public class IncomeSourceDto
     public DateOnly? EndDate { get; set; }
     public bool IsActive { get; set; }
 
+    public int? DefaultAccountId { get; set; }
+    public bool AutoConfirm { get; set; }
+
     /// <summary>The first change scheduled after the values shown, if any.</summary>
     public IncomeRevisionDto? NextRevision { get; set; }
 

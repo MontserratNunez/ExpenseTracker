@@ -256,7 +256,7 @@ public class ShortcutsTests
         await input.FillAsync("nuevo ing");
         await page.Keyboard.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Regex(@"/ingresos$"));
-        await Expect(Dialog(page, "Nuevo ingreso único")).ToBeVisibleAsync();
+        await Expect(Dialog(page, "Nuevo ingreso")).ToBeVisibleAsync();
         await page.Keyboard.PressAsync("Escape");
 
         // The search for an expense: Ctrl+K, type, wait for the results, Enter opens it.

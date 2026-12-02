@@ -15,7 +15,7 @@ public class CategoryServiceTests
 
     public CategoryServiceTests()
     {
-        _service = new CategoryService(_categories, _expenses, _allocations, _goals);
+        _service = new CategoryService(_categories, _expenses, new FakeRepository<RecurringExpense>(), _allocations, _goals);
     }
 
     private static CategoryInput Input(string name) => new() { Name = name, Color = "#112233" };

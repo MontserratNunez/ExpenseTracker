@@ -1,0 +1,66 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.Incomes
+
+<AppModal IsOpen="Visible" Title="@Title" OnClose="OnCancel">
+    <EditForm Model="Model" OnValidSubmit="OnSave" FormName="income-form">
+        <OverlayBody>
+            <DataAnnotationsValidator />
+            <ErrorAlert Message="@Error" />
+
+            @if (ConfirmingText is not null)
+            {
+                <InlineAlert>@ConfirmingText</InlineAlert>
+            }
+
+            <AppInput Label="Descripción" Placeholder="Bono" @bind-Value="Model.Description" />
+
+            <AppSelect TValue="int" Label="Cuenta de destino" @bind-Value="Model.AccountId"
+                       Hint="Donde entró el dinero: el monto se escribe en la moneda de esa cuenta.">
+                <option value="0">Seleccione...</option>
+                @foreach (var account in Accounts)
+                {
+                    <option value="@account.Id">@account.Name (@account.Currency)</option>
+                }
+            </AppSelect>
+
+            <MoneyInput Label="Monto" @bind-Amount="Model.Amount" Currency="CurrencyOfAccount" ShowCurrencySelector="false" />
+
+            <AppDate TValue="DateOnly" Label="Fecha" @bind-Value="Model.Date" />
+        </OverlayBody>
+        <OverlayFooter>
+            <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => OnCancel.InvokeAsync()">Cancelar</AppButton>
+            <AppButton Type="submit">Guardar</AppButton>
+        </OverlayFooter>
+    </EditForm>
+</AppModal>
+
+@code {
+    [Parameter]
+    public bool Visible { get; set; }
+
+    [Parameter]
+    public string Title { get; set; } = "Ingreso";
+
+    /// <summary>Set when saving confirms an occurrence of a recurring source.</summary>
+    [Parameter]
+    public string? ConfirmingText { get; set; }
+
+    [Parameter, EditorRequired]
+    public IncomeInput Model { get; set; } = new();
+
+    /// <summary>Active accounts it can enter.</summary>
+    [Parameter]
+    public List<AccountDto> Accounts { get; set; } = new();
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    [Parameter]
+    public EventCallback OnSave { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private ExpenseTracker.Core.Domain.Enums.Currency CurrencyOfAccount
+        => Accounts.FirstOrDefault(a => a.Id == Model.AccountId)?.Currency ?? ExpenseTracker.Core.Domain.Enums.Currency.DOP;
+}

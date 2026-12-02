@@ -6,6 +6,7 @@
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject BudgetService BudgetService
+@inject ExpenseTracker.Core.Application.Services.AutoConfirmService AutoConfirm
 @inject BudgetPlanService PlanService
 @inject CurrencyService CurrencyService
 @inject IDateProvider DateProvider
@@ -348,7 +349,11 @@ else if (plan is not null)
         year = today.Year;
         month = today.Month;
 
-        await RunAsync(LoadAsync);
+        await RunAsync(async () =>
+        {
+            await AutoConfirm.RunAsync();
+            await LoadAsync();
+        });
         loading = false;
     }
 

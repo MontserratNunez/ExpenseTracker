@@ -225,7 +225,7 @@
                 x.Name,
                 x.IsRecurring ? Icons.Recurring : Icons.Expenses,
                 $"{x.CategoryName} · {MoneyFormatter.Format(x.Amount, x.Currency)} · {UiLabels.ShortDate(x.Date)}",
-                () => GoAsync($"gastos/{x.MonthToShow.Year}/{x.MonthToShow.Month}?editar={x.Id}"))).ToList();
+                () => GoAsync($"gastos/{x.MonthToShow.Year}/{x.MonthToShow.Month}?{(x.IsRecurring ? "recurrente" : "editar")}={x.Id}"))).ToList();
             groups.Add(new PaletteGroup("Gastos", found));
         }
 

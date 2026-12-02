@@ -3,6 +3,7 @@
 @using ExpenseTracker.Core.Application.Services
 @using ExpenseTracker.Core.Domain.Enums
 @inject AccountService AccountService
+@inject AutoConfirmService AutoConfirm
 @inject CurrencyService CurrencyService
 
 <PageTitle>Cuentas y ahorros · Expense Tracker</PageTitle>
@@ -117,7 +118,11 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        await RunAsync(LoadAsync);
+        await RunAsync(async () =>
+        {
+            await AutoConfirm.RunAsync();
+            await LoadAsync();
+        });
         loading = false;
     }
 

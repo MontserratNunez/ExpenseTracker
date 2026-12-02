@@ -88,6 +88,7 @@ public class KeyboardAndMotionTests
         // Register an expense: N, name, amount, category, Enter. No mouse.
         var panel = Dialog(page, "Nuevo gasto");
         await PressUntilAsync(page, "n", panel);
+        await Expect(panel.GetByLabel("Nombre", new LocatorGetByLabelOptions { Exact = true })).ToBeFocusedAsync();   // the focus arrives a moment after the panel opens
         await page.Keyboard.TypeAsync("Cena");
         await page.Keyboard.PressAsync("Tab");   // currency
         await page.Keyboard.PressAsync("Tab");   // amount

@@ -24,7 +24,7 @@ public class DebtServiceTests
         _settings.Items.Add(new UserSettings { Id = 1, BaseCurrency = Currency.DOP });
         _currency = new CurrencyService(_settings, _rates, _dates);
         _service = new DebtService(_debts, _currency, _dates);
-        _ledger = new MonthlyLedgerService(new FakeExpenseRepository(_categories), _debts, _currency, _dates);
+        _ledger = new MonthlyLedgerService(new FakeExpenseRepository(_categories), new FakeRecurringExpenseRepository(_categories, new FakeRepository<SkippedOccurrence>()), _debts, _currency, _dates);
     }
 
     /// <summary>The enunciado loan: 1,000,000 at 5% with 500,000 already paid.</summary>

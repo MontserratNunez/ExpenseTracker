@@ -29,6 +29,12 @@ public class IncomeSourceInput
     [Display(Name = "Activa")]
     public bool IsActive { get; set; } = true;
 
+    /// <summary>Where the income is expected to arrive.</summary>
+    public int? DefaultAccountId { get; set; }
+
+    [Display(Name = "Confirmar automáticamente")]
+    public bool AutoConfirm { get; set; }
+
     /// <summary>Edits only: month from which a new amount, currency or frequency applies (null = this month).</summary>
     public DateOnly? ChangeFrom { get; set; }
 

@@ -12,6 +12,12 @@ public class IncomeSource : UserOwnedEntity
     public DateOnly StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
     public bool IsActive { get; set; } = true;
+
+    /// <summary>Where the income is expected to arrive; proposed when it is confirmed.</summary>
+    public int? DefaultAccountId { get; set; }
+
+    /// <summary>Confirmed by itself when its date arrives.</summary>
+    public bool AutoConfirm { get; set; }
     public List<IncomeSourceRevision> Revisions { get; set; } = new();
 
     /// <summary>The revision in force in the month of <paramref name="date"/>, or null before the first one.</summary>

@@ -34,4 +34,15 @@ public class IncomeLineDto
 
     /// <summary>Amount of the line (all occurrences) in the base currency.</summary>
     public decimal AmountInBase { get; set; }
+
+    /// <summary>For an expected occurrence: Scheduled or ToConfirm. Null for income that already arrived.</summary>
+    public ExpenseTracker.Core.Domain.Enums.OccurrenceState? State { get; set; }
+
+    /// <summary>The date it is expected (recurring) or arrived.</summary>
+    public DateOnly Date { get; set; }
+
+    /// <summary>Id of the Income when it arrived; null while it is only expected.</summary>
+    public int? IncomeId { get; set; }
+
+    public int? AccountId { get; set; }
 }

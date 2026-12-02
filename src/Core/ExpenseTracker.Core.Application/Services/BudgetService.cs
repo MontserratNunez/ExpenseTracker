@@ -92,7 +92,7 @@ public class BudgetService
         var income = (await _income.GetMonthlyIncomeAsync(year, month)).Total;
 
         var variableByCategory = ledger
-            .Where(i => i.Source == LedgerSource.OneTimeExpense && i.CategoryId is not null)
+            .Where(i => i.Source == LedgerSource.OneTimeExpense && i.CategoryId is not null && !i.IsExtraordinary)
             .GroupBy(i => i.CategoryId!.Value)
             .ToDictionary(g => g.Key, g => g.Sum(i => i.AmountInBase));
 
@@ -274,9 +274,9 @@ public class BudgetService
         var to = target.AddDays(-1);
         var days = to.DayNumber - from.DayNumber + 1;
 
-        var history = await _expenses.GetOneTimeByRangeAsync(from, to);
+        var history = (await _expenses.GetByRangeAsync(from, to)).Where(e => e.RecurringExpenseId is null && !e.IsExtraordinary);
         return history
             .GroupBy(e => e.CategoryId)
-            .ToDictionary(g => g.Key, g => g.Sum(e => e.AmountInBase) / days);
+            .ToDictionary(g => g.Key, g => g.Sum(e => e.SignedAmountInBase) / days);
     }
 }

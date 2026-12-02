@@ -121,30 +121,34 @@ public class UserIsolationTests : IDisposable
     }
 
     [Fact]
-    public async Task ExpenseRepository_FiltersByRangeAndType()
+    public async Task ExpenseRepository_FiltersByRange_AndTheTemplatesByActivity()
     {
         var categoryId = await AddCategoryAsync("user-a", "Comida");
         var repo = new ExpenseRepository(_factory);
 
         await repo.AddAsync(new Expense { Name = "Super", Amount = 100, AmountInBase = 100, CategoryId = categoryId, Date = new DateOnly(2026, 11, 5) });
         await repo.AddAsync(new Expense { Name = "Old", Amount = 100, AmountInBase = 100, CategoryId = categoryId, Date = new DateOnly(2026, 10, 5) });
-        await repo.AddAsync(new Expense
+        var templates = new RecurringExpenseRepository(_factory);
+        await templates.AddAsync(new RecurringExpense
         {
-            Name = "Netflix", Amount = 10, AmountInBase = 605, CategoryId = categoryId, Type = ExpenseType.Recurring,
-            Frequency = Frequency.Monthly, Date = new DateOnly(2026, 1, 15)
+            Name = "Netflix", Amount = 10, CategoryId = categoryId, Frequency = Frequency.Monthly, StartDate = new DateOnly(2026, 1, 15)
         });
-        await repo.AddAsync(new Expense
+        await templates.AddAsync(new RecurringExpense
         {
-            Name = "Ended", Amount = 10, AmountInBase = 10, CategoryId = categoryId, Type = ExpenseType.Recurring,
-            Frequency = Frequency.Monthly, Date = new DateOnly(2026, 1, 1), EndDate = new DateOnly(2026, 6, 1)
+            Name = "Ended", Amount = 10, CategoryId = categoryId, Frequency = Frequency.Monthly,
+            StartDate = new DateOnly(2026, 1, 1), EndDate = new DateOnly(2026, 6, 1)
+        });
+        await templates.AddAsync(new RecurringExpense
+        {
+            Name = "Paused", Amount = 10, CategoryId = categoryId, Frequency = Frequency.Monthly, StartDate = new DateOnly(2026, 1, 1), IsActive = false
         });
 
-        var oneTime = await repo.GetOneTimeByRangeAsync(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30));
-        var recurring = await repo.GetActiveRecurringAsync(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30));
+        var inRange = await repo.GetByRangeAsync(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30));
+        var active = await templates.GetActiveAsync(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30));
 
-        Assert.Equal("Super", Assert.Single(oneTime).Name);
-        Assert.Equal("Comida", oneTime[0].Category!.Name);
-        Assert.Equal("Netflix", Assert.Single(recurring).Name);
+        Assert.Equal("Super", Assert.Single(inRange).Name);
+        Assert.Equal("Comida", inRange[0].Category!.Name);
+        Assert.Equal("Netflix", Assert.Single(active).Name);
     }
 
     [Fact]

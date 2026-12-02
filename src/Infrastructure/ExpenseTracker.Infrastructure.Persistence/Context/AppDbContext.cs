@@ -22,7 +22,9 @@ public class AppDbContext : DbContext
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<IncomeSource> IncomeSources => Set<IncomeSource>();
     public DbSet<IncomeSourceRevision> IncomeSourceRevisions => Set<IncomeSourceRevision>();
-    public DbSet<OneTimeIncome> OneTimeIncomes => Set<OneTimeIncome>();
+    public DbSet<Income> Incomes => Set<Income>();
+    public DbSet<RecurringExpense> RecurringExpenses => Set<RecurringExpense>();
+    public DbSet<SkippedOccurrence> SkippedOccurrences => Set<SkippedOccurrence>();
     public DbSet<Expense> Expenses => Set<Expense>();
     public DbSet<Debt> Debts => Set<Debt>();
     public DbSet<DebtPayment> DebtPayments => Set<DebtPayment>();

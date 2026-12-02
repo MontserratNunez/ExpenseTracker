@@ -10,11 +10,14 @@ namespace ExpenseTracker.Tests.Application;
 public class IncomeServiceTests
 {
     private readonly FakeIncomeSourceRepository _sources = new();
-    private readonly FakeRepository<OneTimeIncome> _oneTime = new();
     private readonly FakeRepository<BudgetAllocation> _allocations = new();
     private readonly FakeRepository<UserSettings> _settings = new();
     private readonly FakeRepository<ExchangeRate> _rates = new();
     private readonly FixedDateProvider _dates = new(new DateOnly(2026, 11, 18));
+    private readonly FakeRepository<SkippedOccurrence> _skipped = new();
+    private readonly FakeRepository<Account> _accounts = FakeAccounts.WithCash();
+    private readonly FakeRepository<Income> _incomes = new();
+
     private readonly CurrencyService _currency;
     private readonly IncomeService _service;
 
@@ -22,15 +25,21 @@ public class IncomeServiceTests
     {
         _settings.Items.Add(new UserSettings { Id = 1, BaseCurrency = Currency.DOP });
         _currency = new CurrencyService(_settings, _rates, _dates);
-        _service = new IncomeService(_sources, _oneTime, new FakeBudgetPlanRepository(), _currency, _dates);
+        _service = new IncomeService(_sources, _incomes, new FakeBudgetPlanRepository(), _accounts, _skipped, _currency, _dates);
     }
 
     private static IncomeSourceInput Source(string name, decimal amount, DateOnly start, DateOnly? end = null,
         Frequency frequency = Frequency.Monthly, Currency currency = Currency.DOP, bool active = true)
         => new() { Name = name, Amount = amount, StartDate = start, EndDate = end, Frequency = frequency, Currency = currency, IsActive = active };
 
-    private Task AddBonusAsync(decimal amount, DateOnly date, Currency currency = Currency.DOP)
-        => _service.CreateOneTimeAsync(new OneTimeIncomeInput { Description = "Bono", Amount = amount, Date = date, Currency = currency });
+    private const int UsdAccount = 2;
+
+    private async Task AddUsdAccountAsync()
+        => await _accounts.AddAsync(new Account { Name = "Banco USD", AccountType = AccountType.Bank, Currency = Currency.USD, OpeningDate = new DateOnly(2026, 1, 1) });
+
+    // An income arrives in an account: the account decides the currency (the cash account is in pesos).
+    private Task AddBonusAsync(decimal amount, DateOnly date, int account = FakeAccounts.CashId)
+        => _service.CreateAsync(new IncomeInput { Description = "Bono", Amount = amount, Date = date, AccountId = account });
 
     [Fact]
     public async Task MonthlyIncome_MatchesEnunciadoExample_65000()
@@ -106,36 +115,41 @@ public class IncomeServiceTests
     }
 
     [Fact]
-    public async Task OneTime_StoresAmountInBase_AndListsOnlyThatMonth()
+    public async Task Income_StoresAmountInBase_AndListsOnlyThatMonth()
     {
+        await AddUsdAccountAsync();
         await _currency.SetRateAsync(new ExchangeRateInput { Currency = Currency.USD, RateToBase = 60.50m });
-        await AddBonusAsync(10m, new DateOnly(2026, 11, 5), Currency.USD);
+        await AddBonusAsync(10m, new DateOnly(2026, 11, 5), UsdAccount);
         await AddBonusAsync(100m, new DateOnly(2026, 10, 31));
 
-        var november = await _service.ListOneTimeAsync(2026, 11);
+        var november = await _service.ListAsync(2026, 11);
 
         var item = Assert.Single(november);
         Assert.Equal(605.00m, item.AmountInBase);
         Assert.Equal(Currency.USD, item.Currency);
+        Assert.Equal(UsdAccount, item.AccountId);
     }
 
     [Fact]
-    public async Task OneTime_WithoutRate_ThrowsAndSavesNothing()
+    public async Task Income_InAForeignAccountWithoutRate_ThrowsAndSavesNothing()
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() => AddBonusAsync(10m, new DateOnly(2026, 11, 5), Currency.USD));
+        await AddUsdAccountAsync();
 
-        Assert.Empty(_oneTime.Items);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => AddBonusAsync(10m, new DateOnly(2026, 11, 5), UsdAccount));
+
+        Assert.Empty(_incomes.Items);
     }
 
     [Fact]
-    public async Task OneTime_Update_RecalculatesAmountInBase()
+    public async Task Income_Update_RecalculatesAmountInBase()
     {
+        await AddUsdAccountAsync();
         await _currency.SetRateAsync(new ExchangeRateInput { Currency = Currency.USD, RateToBase = 60m });
-        var created = await _service.CreateOneTimeAsync(
-            new OneTimeIncomeInput { Description = "Venta", Amount = 10m, Currency = Currency.USD, Date = new DateOnly(2026, 11, 1) });
+        var created = await _service.CreateAsync(
+            new IncomeInput { Description = "Venta", Amount = 10m, AccountId = UsdAccount, Date = new DateOnly(2026, 11, 1) });
 
-        var updated = await _service.UpdateOneTimeAsync(created.Id,
-            new OneTimeIncomeInput { Description = "Venta", Amount = 20m, Currency = Currency.USD, Date = new DateOnly(2026, 11, 1) });
+        var updated = await _service.UpdateAsync(created.Id,
+            new IncomeInput { Description = "Venta", Amount = 20m, AccountId = UsdAccount, Date = new DateOnly(2026, 11, 1) });
 
         Assert.Equal(1_200m, updated.AmountInBase);
     }

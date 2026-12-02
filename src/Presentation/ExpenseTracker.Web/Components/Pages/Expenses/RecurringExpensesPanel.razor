@@ -1,0 +1,261 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.Expenses
+@using ExpenseTracker.Core.Application.DTOs.Settings
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject RecurringExpenseService RecurringService
+@inject CategoryService CategoryService
+@inject AccountService AccountService
+@inject AutoConfirmService AutoConfirm
+@inject IDateProvider DateProvider
+
+@* The templates of the expenses that repeat. Their occurrences are confirmed from the month list. *@
+<div class="recurring-panel">
+    <div class="recurring-panel__head">
+        <p class="text-muted">Lo que se repite. Cada ocurrencia es solo una expectativa hasta que la confirmas.</p>
+        <AppButton Icon="@Icons.Add" OnClick="StartCreate" Disabled="@loading">Nuevo recurrente</AppButton>
+    </div>
+
+    <ErrorAlert @bind-Message="error" />
+    <SuccessToast Message="@message" />
+
+    @if (loading)
+    {
+        <Skeleton Lines="3" Height="3rem" />
+    }
+    else if (templates.Count == 0)
+    {
+        <EmptyState Icon="@Icons.Recurring" Title="Aún no tienes gastos recurrentes" Description="Agrega lo que pagas cada mes, como la luz o una suscripción.">
+            <Action><AppButton Icon="@Icons.Add" OnClick="StartCreate">Nuevo recurrente</AppButton></Action>
+        </EmptyState>
+    }
+    else
+    {
+        <ul class="recurring-list" aria-label="Gastos recurrentes">
+            @foreach (var template in templates)
+            {
+                var t = template;
+                var ended = t.EndDate is not null && t.EndDate < DateProvider.Today;
+                <li class="recurring-row @(t.IsActive && !ended ? null : "recurring-row--muted")">
+                    <button type="button" class="recurring-row__main" @onclick="() => StartEdit(t)">
+                        <span class="recurring-row__name">@t.Name</span>
+                        <span class="recurring-row__meta">
+                            @CategoryName(t.CategoryId) · @AccountText(t)
+                            @if (t.NextDate is { } next)
+                            {
+                                <text> · próximo @UiLabels.ShortDate(next)</text>
+                            }
+                        </span>
+                    </button>
+                    <span class="recurring-row__badges">
+                        <Badge Tone="Badge.BadgeTone.Blue" Icon="@Icons.Recurring">@UiLabels.FrequencyName(t.Frequency)</Badge>
+                        @if (t.AutoConfirm)
+                        {
+                            <Badge Tone="Badge.BadgeTone.Green" Icon="@Icons.Paid">Automático</Badge>
+                        }
+                        @if (!t.IsActive)
+                        {
+                            <Badge Tone="Badge.BadgeTone.Gray">Pausado</Badge>
+                        }
+                        else if (ended)
+                        {
+                            <Badge Tone="Badge.BadgeTone.Gray">Finalizado</Badge>
+                        }
+                    </span>
+                    <span class="recurring-row__amount"><MoneyText Amount="t.Amount" Currency="t.Currency" /></span>
+                    <DropdownMenu AriaLabel="@($"Acciones de {t.Name}")" Items="Menu(t)" />
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+<RecurringExpenseForm Visible="showForm" Title="@(editingId is null ? "Nuevo gasto recurrente" : "Editar gasto recurrente")" Model="input"
+                      Categories="categories" Accounts="accounts" Error="@formError" OnSave="SaveAsync" OnCancel="CloseForm" />
+
+<ConfirmDialog @bind-Visible="confirmDelete" Title="Eliminar gasto recurrente" ConfirmText="Eliminar" OnConfirm="DeleteAsync"
+               Message="Se elimina la plantilla. Los gastos que ya confirmaste se conservan." />
+
+@code {
+    /// <summary>Opens this template for editing on arrival (from the command palette).</summary>
+    [Parameter]
+    public int? OpenId { get; set; }
+
+    /// <summary>Raised when a template changed, so the month list is recalculated.</summary>
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private bool loading = true;
+    private string? error;
+    private string? message;
+    private string? formError;
+
+    private List<RecurringExpenseDto> templates = new();
+    private List<CategoryDto> categories = new();
+    private List<AccountDto> accounts = new();
+
+    private bool showForm;
+    private int? editingId;
+    private RecurringExpenseInput input = new();
+    private bool confirmDelete;
+    private RecurringExpenseDto? deleting;
+    private bool openedFromLink;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RunAsync(LoadAsync);
+        loading = false;
+        OpenFromLink();
+    }
+
+    protected override void OnParametersSet() => OpenFromLink();
+
+    private void OpenFromLink()
+    {
+        if (OpenId is not { } id || loading || openedFromLink || !RendererInfo.IsInteractive)
+            return;
+
+        openedFromLink = true;
+        if (templates.FirstOrDefault(t => t.Id == id) is { } template)
+            StartEdit(template);
+    }
+
+    private async Task LoadAsync()
+    {
+        categories = await CategoryService.ListAsync();
+        accounts = (await AccountService.ListAsync()).Where(a => a.IsActive).ToList();
+        templates = await RecurringService.ListAsync();
+    }
+
+    private string CategoryName(int id) => categories.FirstOrDefault(c => c.Id == id)?.Name ?? string.Empty;
+
+    private string AccountText(RecurringExpenseDto t)
+        => accounts.FirstOrDefault(a => a.Id == t.DefaultAccountId)?.Name ?? "origen por elegir";
+
+    private IReadOnlyList<DropdownMenuItem> Menu(RecurringExpenseDto t) => new[]
+    {
+        new DropdownMenuItem("Editar", Icons.Edit, EventCallback.Factory.Create(this, () => StartEdit(t))),
+        new DropdownMenuItem("Finalizar", Icons.CalendarCheck, EventCallback.Factory.Create(this, () => EndAsync(t)),
+            disabled: t.EndDate is not null && t.EndDate <= DateProvider.Today),
+        new DropdownMenuItem("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => AskDelete(t)), danger: true)
+    };
+
+    private void StartCreate()
+    {
+        Clear();
+        editingId = null;
+        var cash = accounts.FirstOrDefault(a => a.AccountType == AccountType.Cash);
+        input = new RecurringExpenseInput
+        {
+            StartDate = DateProvider.Today,
+            DefaultPaymentMethod = cash is null ? PaymentMethod.BankAccount : PaymentMethod.Cash,
+            DefaultAccountId = (cash ?? accounts.FirstOrDefault())?.Id,
+            Currency = accounts.FirstOrDefault()?.Currency ?? Currency.DOP
+        };
+        showForm = true;
+    }
+
+    private void StartEdit(RecurringExpenseDto t)
+    {
+        Clear();
+        editingId = t.Id;
+        input = new RecurringExpenseInput
+        {
+            Name = t.Name,
+            Amount = t.Amount,
+            Currency = t.Currency,
+            Frequency = t.Frequency,
+            StartDate = t.StartDate,
+            EndDate = t.EndDate,
+            CategoryId = t.CategoryId,
+            DefaultPaymentMethod = t.DefaultPaymentMethod == PaymentMethod.Unspecified ? PaymentMethod.Cash : t.DefaultPaymentMethod,
+            DefaultAccountId = t.DefaultAccountId ?? accounts.FirstOrDefault(a => a.AccountType == AccountType.Cash)?.Id,
+            AutoConfirm = t.AutoConfirm,
+            IsActive = t.IsActive
+        };
+        showForm = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        formError = null;
+        try
+        {
+            var isNew = editingId is null;
+            if (isNew)
+                await RecurringService.CreateAsync(input);
+            else
+                await RecurringService.UpdateAsync(editingId!.Value, input);
+
+            showForm = false;
+            message = isNew ? "Gasto recurrente creado." : "Gasto recurrente actualizado.";
+            await AutoConfirm.RunAsync(force: true);
+            await LoadAsync();
+            await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            formError = ex.Message;
+        }
+    }
+
+    private async Task EndAsync(RecurringExpenseDto t)
+    {
+        Clear();
+        await RunAsync(async () =>
+        {
+            await RecurringService.EndAsync(t.Id);
+            message = "Gasto recurrente finalizado; se conserva lo ya confirmado.";
+            await LoadAsync();
+            await OnChanged.InvokeAsync();
+        });
+    }
+
+    private void AskDelete(RecurringExpenseDto t)
+    {
+        Clear();
+        deleting = t;
+        confirmDelete = true;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (deleting is null)
+            return;
+
+        await RunAsync(async () =>
+        {
+            await RecurringService.DeleteAsync(deleting.Id);
+            message = "Gasto recurrente eliminado.";
+            await LoadAsync();
+            await OnChanged.InvokeAsync();
+        });
+    }
+
+    private void CloseForm()
+    {
+        showForm = false;
+        formError = null;
+    }
+
+    private void Clear()
+    {
+        error = null;
+        message = null;
+        formError = null;
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

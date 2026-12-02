@@ -1,13 +1,17 @@
 @page "/ingresos"
+@using ExpenseTracker.Core.Application.DTOs.Accounts
 @using ExpenseTracker.Core.Application.DTOs.Incomes
 @using ExpenseTracker.Core.Application.Interfaces
 @using ExpenseTracker.Core.Application.Services
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject IncomeService IncomeService
+@inject AccountService AccountService
+@inject AutoConfirmService AutoConfirm
 @inject CurrencyService CurrencyService
 @inject IDateProvider DateProvider
 @inject ShortcutService Shortcuts
+@inject ToastService Toasts
 @inject NavigationManager Navigation
 @implements IDisposable
 
@@ -21,7 +25,7 @@
         }
         else
         {
-            <AppButton OnClick="StartCreateOneTime" Icon="@Icons.Add" Disabled="@loading">Nuevo ingreso</AppButton>
+            <AppButton OnClick="StartCreateIncome" Icon="@Icons.Add" Disabled="@loading">Nuevo ingreso</AppButton>
         }
     </Actions>
 </PageHeader>
@@ -30,15 +34,15 @@
     <button type="button" role="tab" id="tab-recurring" class="tabs__tab @(tab == Tab.Recurring ? "tabs__tab--active" : null)"
             aria-selected="@(tab == Tab.Recurring ? "true" : "false")" aria-controls="income-panel" tabindex="@(tab == Tab.Recurring ? 0 : -1)"
             @onclick="() => tab = Tab.Recurring">Fuentes recurrentes</button>
-    <button type="button" role="tab" id="tab-onetime" class="tabs__tab @(tab == Tab.OneTime ? "tabs__tab--active" : null)"
-            aria-selected="@(tab == Tab.OneTime ? "true" : "false")" aria-controls="income-panel" tabindex="@(tab == Tab.OneTime ? 0 : -1)"
-            @onclick="() => tab = Tab.OneTime">Ingresos únicos</button>
+    <button type="button" role="tab" id="tab-month" class="tabs__tab @(tab == Tab.Month ? "tabs__tab--active" : null)"
+            aria-selected="@(tab == Tab.Month ? "true" : "false")" aria-controls="income-panel" tabindex="@(tab == Tab.Month ? 0 : -1)"
+            @onclick="() => tab = Tab.Month">Ingresos del mes</button>
 </div>
 
 <ErrorAlert @bind-Message="error" />
 <SuccessToast Message="@message" />
 
-<div id="income-panel" role="tabpanel" aria-labelledby="@(tab == Tab.Recurring ? "tab-recurring" : "tab-onetime")">
+<div id="income-panel" role="tabpanel" aria-labelledby="@(tab == Tab.Recurring ? "tab-recurring" : "tab-month")">
 @if (loading)
 {
     <Skeleton Lines="4" Height="3rem" />
@@ -84,6 +88,10 @@ else if (tab == Tab.Recurring)
                     <div class="income-card__meta">
                         <Badge Tone="Badge.BadgeTone.Blue" Icon="@Icons.Recurring">@UiLabels.FrequencyName(s.Frequency)</Badge>
                         <Badge Tone="status.Tone" Icon="@status.Icon">@status.Text</Badge>
+                        @if (s.AutoConfirm)
+                        {
+                            <Badge Tone="Badge.BadgeTone.Green" Icon="@Icons.Paid">Automático</Badge>
+                        }
                     </div>
                 </article>
             }
@@ -107,21 +115,62 @@ else
         }
     </div>
 
-    @if (oneTime.Count == 0)
+    @if (expected.Count > 0)
     {
-        <EmptyState Icon="@Icons.EmptyIncomes" Title="No hay ingresos únicos en este mes" Description="Un bono o un pago extra cuenta solo en el mes en que lo recibes.">
-            <Action><AppButton OnClick="StartCreateOneTime" Icon="@Icons.Add">Nuevo ingreso</AppButton></Action>
+        <section class="to-confirm" aria-labelledby="income-expected-title">
+            <h2 id="income-expected-title"><AppIcon Name="@Icons.Pending" Size="16" /> Esperados</h2>
+            <ul class="to-confirm__list">
+                @foreach (var item in expected)
+                {
+                    var e = item;
+                    <li class="to-confirm__row">
+                        <span class="to-confirm__what">
+                            <strong>@e.Name</strong>
+                            <span class="text-muted">
+                                @UiLabels.ShortDate(e.Date) ·
+                                @if (e.State == OccurrenceState.ToConfirm)
+                                {
+                                    <Badge Tone="Badge.BadgeTone.Amber" Icon="@Icons.Pending">Por confirmar</Badge>
+                                }
+                                else
+                                {
+                                    <Badge Tone="Badge.BadgeTone.Gray" Icon="@Icons.Pending">Programado</Badge>
+                                }
+                            </span>
+                        </span>
+                        <span class="to-confirm__amount"><MoneyText Amount="e.Amount" Currency="e.Currency" /></span>
+                        <span class="to-confirm__actions">
+                            <AppButton Size="AppButton.ButtonSize.Sm" Icon="@Icons.Confirm" AriaLabel="@($"Confirmar {e.Name}")" OnClick="() => StartConfirm(e)">Confirmar</AppButton>
+                            <AppButton Variant="AppButton.ButtonVariant.Ghost" Size="AppButton.ButtonSize.Sm" Icon="@Icons.Skip"
+                                       AriaLabel="@($"Omitir {e.Name}")" OnClick="() => SkipAsync(e)">Omitir</AppButton>
+                        </span>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+
+    @if (incomes.Count == 0 && expected.Count == 0)
+    {
+        <EmptyState Icon="@Icons.EmptyIncomes" Title="No hay ingresos en este mes" Description="Un bono o un pago extra cuenta en el mes en que lo recibes, y en la cuenta donde entra.">
+            <Action><AppButton OnClick="StartCreateIncome" Icon="@Icons.Add">Nuevo ingreso</AppButton></Action>
         </EmptyState>
     }
-    else
+    else if (incomes.Count > 0)
     {
-        <DayGroupedList TItem="OneTimeIncomeDto" Items="oneTime" DateOf="i => i.Date" AmountOf="i => i.AmountInBase" Currency="baseCurrency">
+        <DayGroupedList TItem="IncomeDto" Items="incomes" DateOf="i => i.Date" AmountOf="i => i.AmountInBase" Currency="baseCurrency">
             <ItemTemplate Context="i">
-                <button type="button" class="exp-row__main" @onclick="() => StartEditOneTime(i)">
+                <button type="button" class="exp-row__main" @onclick="() => StartEditIncome(i)">
                     <span class="income-disc" aria-hidden="true"><AppIcon Name="@Icons.Incomes" Size="16" /></span>
                     <span class="exp-row__text">
-                        <span class="exp-row__name">@i.Description</span>
-                        <span class="exp-row__category">Ingreso #@i.Id</span>
+                        <span class="exp-row__name">
+                            @i.Description
+                            @if (i.IncomeSourceId is not null)
+                            {
+                                <Badge Tone="Badge.BadgeTone.Blue" Icon="@Icons.Recurring">Recurrente</Badge>
+                            }
+                        </span>
+                        <span class="exp-row__category">Ingreso #@i.Id · @AccountName(i.AccountId)</span>
                     </span>
                     <span class="exp-row__amount">
                         <MoneyText Amount="i.Amount" Currency="i.Currency" />
@@ -132,7 +181,7 @@ else
                     </span>
                 </button>
                 <div class="exp-row__menu">
-                    <DropdownMenu AriaLabel="Más acciones" Items="OneTimeMenu(i)" />
+                    <DropdownMenu AriaLabel="Más acciones" Items="IncomeMenu(i)" />
                 </div>
             </ItemTemplate>
         </DayGroupedList>
@@ -142,21 +191,22 @@ else
 
 <IncomeSourceForm Visible="showSourceForm" Title="@(editingSourceId is null ? "Nueva fuente de ingreso" : "Editar fuente de ingreso")"
                   Model="sourceInput" Original="editingSource" CurrentMonth="CurrentMonth" PastWarning="@pastWarning"
-                  Error="@formError" OnSave="SaveSourceAsync" OnCancel="CloseForms" />
+                  Accounts="activeAccounts" Error="@formError" OnSave="SaveSourceAsync" OnCancel="CloseForms" />
 
 <IncomeHistory Source="historySource" CurrentMonth="CurrentMonth" OnClose="() => historySourceId = null" OnSaved="CorrectionSavedAsync" />
 
-<OneTimeIncomeForm Visible="showOneTimeForm" Title="@(editingOneTimeId is null ? "Nuevo ingreso único" : "Editar ingreso único")"
-                   Model="oneTimeInput" Error="@formError" OnSave="SaveOneTimeAsync" OnCancel="CloseForms" />
+<IncomeForm Visible="showIncomeForm" Title="@(editingIncomeId is null ? (incomeInput.IncomeSourceId is null ? "Nuevo ingreso" : "Confirmar ingreso") : "Editar ingreso")"
+            Model="incomeInput" Accounts="activeAccounts" ConfirmingText="@confirmingText" Error="@formError"
+            OnSave="SaveIncomeAsync" OnCancel="CloseForms" />
 
 <ConfirmDialog @bind-Visible="confirmDelete" Title="Eliminar" Message="@deleteMessage" ConfirmText="Eliminar" OnConfirm="DeleteAsync" />
 
 @code {
-    /// <summary>"?nuevo=1" opens the new one-time income form on arrival (used by the command palette).</summary>
+    /// <summary>"?nuevo=1" opens the new income form on arrival (used by the command palette).</summary>
     [Parameter, SupplyParameterFromQuery(Name = "nuevo")]
     public string? OpenNew { get; set; }
 
-    private enum Tab { Recurring, OneTime }
+    private enum Tab { Recurring, Month }
 
     private Tab tab = Tab.Recurring;
     private bool loading = true;
@@ -167,7 +217,10 @@ else
     private Currency baseCurrency = Currency.DOP;
     private List<IncomeSourceDto> sources = new();
     private decimal? recurringTotal;
-    private List<OneTimeIncomeDto> oneTime = new();
+    private List<IncomeDto> incomes = new();
+    private List<ExpectedIncomeDto> expected = new();
+    private List<AccountDto> allAccounts = new();
+    private List<AccountDto> activeAccounts = new();
     private MonthlyIncomeDto? monthly;
     private int year;
     private int month;
@@ -183,9 +236,10 @@ else
 
     private IncomeSourceDto? historySource => sources.FirstOrDefault(s => s.Id == historySourceId);
 
-    private bool showOneTimeForm;
-    private int? editingOneTimeId;
-    private OneTimeIncomeInput oneTimeInput = new();
+    private bool showIncomeForm;
+    private int? editingIncomeId;
+    private string? confirmingText;
+    private IncomeInput incomeInput = new();
 
     private bool confirmDelete;
     private string deleteMessage = string.Empty;
@@ -196,10 +250,10 @@ else
 
     public void Dispose() => shortcutSubscription?.Dispose();
 
-    // The arrows change the month of the one-time incomes, up to one month after the current one.
+    // The arrows change the month of the incomes, up to one month after the current one.
     private async Task OnShortcutAsync(ShortcutEventArgs e)
     {
-        if (loading || tab != Tab.OneTime || showSourceForm || showOneTimeForm || historySourceId is not null || e.Key is not ("ArrowLeft" or "ArrowRight"))
+        if (loading || tab != Tab.Month || showSourceForm || showIncomeForm || historySourceId is not null || e.Key is not ("ArrowLeft" or "ArrowRight"))
             return;
 
         var index = year * 12 + (month - 1) + (e.Key == "ArrowLeft" ? -1 : 1);
@@ -220,14 +274,18 @@ else
         year = today.Year;
         month = today.Month;
 
-        await RunAsync(LoadAsync);
+        await RunAsync(async () =>
+        {
+            await AutoConfirm.RunAsync();
+            await LoadAsync();
+        });
         loading = false;
         OpenFromLink();
     }
 
     protected override void OnParametersSet() => OpenFromLink();
 
-    // The link has to wait for the first load, because the form needs the base currency.
+    // The link has to wait for the first load, because the form needs the accounts.
     private void OpenFromLink()
     {
         if (OpenNew != "1")
@@ -241,16 +299,19 @@ else
             return;
 
         openedFromLink = true;
-        tab = Tab.OneTime;
-        StartCreateOneTime();
+        tab = Tab.Month;
+        StartCreateIncome();
         Navigation.NavigateTo("/ingresos", replace: true);   // drop the query so a reload does not reopen it
     }
 
     private async Task LoadAsync()
     {
         baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
+        allAccounts = await AccountService.ListAsync();
+        activeAccounts = allAccounts.Where(a => a.IsActive).ToList();
         sources = await IncomeService.ListSourcesAsync();
-        oneTime = await IncomeService.ListOneTimeAsync(year, month);
+        incomes = await IncomeService.ListAsync(year, month);
+        expected = await IncomeService.GetExpectedAsync(year, month);
 
         // Totals need exchange rates; a missing rate must not hide the lists.
         try
@@ -274,6 +335,8 @@ else
         await RunAsync(LoadAsync);
     }
 
+    private string AccountName(int id) => allAccounts.FirstOrDefault(a => a.Id == id)?.Name ?? "cuenta eliminada";
+
     private (string Text, Badge.BadgeTone Tone, string? Icon, bool Active) SourceStatus(IncomeSourceDto s)
     {
         var today = DateProvider.Today;
@@ -290,17 +353,17 @@ else
         new DropdownMenuItem("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => AskDeleteSource(s)), danger: true)
     };
 
-    private IReadOnlyList<DropdownMenuItem> OneTimeMenu(OneTimeIncomeDto i) => new[]
+    private IReadOnlyList<DropdownMenuItem> IncomeMenu(IncomeDto i) => new[]
     {
-        new DropdownMenuItem("Editar", Icons.Edit, EventCallback.Factory.Create(this, () => StartEditOneTime(i))),
-        new DropdownMenuItem("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => AskDeleteOneTime(i)), danger: true)
+        new DropdownMenuItem("Editar", Icons.Edit, EventCallback.Factory.Create(this, () => StartEditIncome(i))),
+        new DropdownMenuItem("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => AskDeleteIncome(i)), danger: true)
     };
 
     // Left and right arrows move between the two tabs, as the tab pattern expects.
     private void OnTabKeyDown(KeyboardEventArgs e)
     {
         if (e.Key is "ArrowLeft" or "ArrowRight")
-            tab = tab == Tab.Recurring ? Tab.OneTime : Tab.Recurring;
+            tab = tab == Tab.Recurring ? Tab.Month : Tab.Recurring;
     }
 
     // ---------- Recurring sources ----------
@@ -310,7 +373,12 @@ else
         ClearMessages();
         editingSourceId = null;
         editingSource = null;
-        sourceInput = new IncomeSourceInput { Currency = baseCurrency, StartDate = DateProvider.Today };
+        sourceInput = new IncomeSourceInput
+        {
+            Currency = baseCurrency,
+            StartDate = DateProvider.Today,
+            DefaultAccountId = (activeAccounts.FirstOrDefault(a => a.AccountType == AccountType.Bank) ?? activeAccounts.FirstOrDefault())?.Id
+        };
         showSourceForm = true;
     }
 
@@ -327,7 +395,9 @@ else
             Frequency = s.Frequency,
             StartDate = s.StartDate,
             EndDate = s.EndDate,
-            IsActive = s.IsActive
+            IsActive = s.IsActive,
+            DefaultAccountId = s.DefaultAccountId,
+            AutoConfirm = s.AutoConfirm
         };
         showSourceForm = true;
     }
@@ -363,6 +433,8 @@ else
                 await IncomeService.CreateSourceAsync(sourceInput);
             else
                 await IncomeService.UpdateSourceAsync(editingSourceId!.Value, sourceInput);
+
+            await AutoConfirm.RunAsync(force: true);
             message = isNew ? "Fuente de ingreso creada." : "Fuente de ingreso actualizada.";
         });
     }
@@ -391,56 +463,121 @@ else
         await RunAsync(LoadAsync);
     }
 
-    // ---------- One-time income ----------
+    // ---------- Incomes of the month ----------
 
-    private void StartCreateOneTime()
+    private void StartCreateIncome()
     {
         ClearMessages();
-        editingOneTimeId = null;
+        editingIncomeId = null;
+        confirmingText = null;
         var today = DateProvider.Today;
         var inShownMonth = today.Year == year && today.Month == month;
-        oneTimeInput = new OneTimeIncomeInput
+        incomeInput = new IncomeInput
         {
-            Currency = baseCurrency,
-            Date = inShownMonth ? today : new DateOnly(year, month, 1)
+            Date = inShownMonth ? today : new DateOnly(year, month, 1),
+            AccountId = (activeAccounts.FirstOrDefault(a => a.AccountType == AccountType.Bank) ?? activeAccounts.FirstOrDefault())?.Id ?? 0
         };
-        showOneTimeForm = true;
+        showIncomeForm = true;
     }
 
-    private void StartEditOneTime(OneTimeIncomeDto i)
+    private void StartEditIncome(IncomeDto i)
     {
         ClearMessages();
-        editingOneTimeId = i.Id;
-        oneTimeInput = new OneTimeIncomeInput
+        editingIncomeId = i.Id;
+        confirmingText = null;
+        incomeInput = new IncomeInput
         {
             Description = i.Description,
             Amount = i.Amount,
-            Currency = i.Currency,
-            Date = i.Date
+            AccountId = i.AccountId,
+            Date = i.Date,
+            IncomeSourceId = i.IncomeSourceId,
+            OccurrenceDate = i.OccurrenceDate
         };
-        showOneTimeForm = true;
+        showIncomeForm = true;
     }
 
-    private async Task SaveOneTimeAsync()
+    // Confirming an expected income: it proposes the account and the amount, and the real ones can be typed.
+    private void StartConfirm(ExpectedIncomeDto e)
     {
-        var isNew = editingOneTimeId is null;
-        await SaveFormAsync(async () =>
+        ClearMessages();
+        editingIncomeId = null;
+        var account = activeAccounts.FirstOrDefault(a => a.Id == e.DefaultAccountId)
+            ?? activeAccounts.FirstOrDefault(a => a.AccountType == AccountType.Bank) ?? activeAccounts.FirstOrDefault();
+
+        // The amount is in the currency of the account: converted when it can be, or left for the user to type.
+        var amount = account is null ? 0m
+            : account.Currency == e.Currency ? e.Amount
+            : account.Currency == baseCurrency ? e.AmountInBase
+            : 0m;
+
+        var today = DateProvider.Today;
+        confirmingText = $"Confirmando «{e.Name}» del {UiLabels.ShortDate(e.Date)}. Cambia el monto o la cuenta si llegó distinto.";
+        incomeInput = new IncomeInput
         {
-            if (isNew)
-                await IncomeService.CreateOneTimeAsync(oneTimeInput);
-            else
-                await IncomeService.UpdateOneTimeAsync(editingOneTimeId!.Value, oneTimeInput);
-            message = isNew ? "Ingreso guardado." : "Ingreso actualizado.";
+            Description = e.Name,
+            Amount = amount,
+            AccountId = account?.Id ?? 0,
+            Date = e.Date > today ? today : e.Date,
+            IncomeSourceId = e.IncomeSourceId,
+            OccurrenceDate = e.Date
+        };
+        showIncomeForm = true;
+    }
+
+    private async Task SkipAsync(ExpectedIncomeDto e)
+    {
+        ClearMessages();
+        await RunAsync(async () =>
+        {
+            await IncomeService.SkipAsync(e.IncomeSourceId, e.Date);
+            Toasts.Show(ToastKind.Success, $"«{e.Name}» omitido este mes.", "Deshacer", () => UnskipAsync(e));
+            await LoadAsync();
         });
     }
 
-    private void AskDeleteOneTime(OneTimeIncomeDto i)
+    private async Task UnskipAsync(ExpectedIncomeDto e)
+    {
+        try
+        {
+            await IncomeService.UnskipAsync(e.IncomeSourceId, e.Date);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            Toasts.ShowError(ex.Message);
+            return;
+        }
+
+        await InvokeAsync(async () =>
+        {
+            await RunAsync(LoadAsync);
+            StateHasChanged();
+        });
+    }
+
+    private async Task SaveIncomeAsync()
+    {
+        var isNew = editingIncomeId is null;
+        var confirming = isNew && incomeInput.IncomeSourceId is not null;
+        await SaveFormAsync(async () =>
+        {
+            if (isNew)
+                await IncomeService.CreateAsync(incomeInput);
+            else
+                await IncomeService.UpdateAsync(editingIncomeId!.Value, incomeInput);
+            message = confirming ? "Ingreso confirmado." : isNew ? "Ingreso guardado." : "Ingreso actualizado.";
+        });
+    }
+
+    private void AskDeleteIncome(IncomeDto i)
     {
         ClearMessages();
-        deleteMessage = $"¿Eliminar el ingreso #{i.Id} \"{i.Description}\"?";
+        deleteMessage = i.IncomeSourceId is null
+            ? $"¿Eliminar el ingreso #{i.Id} \"{i.Description}\"?"
+            : $"¿Eliminar el ingreso #{i.Id} \"{i.Description}\"? Volverá a quedar por confirmar.";
         pendingDelete = async () =>
         {
-            await IncomeService.DeleteOneTimeAsync(i.Id);
+            await IncomeService.DeleteAsync(i.Id);
             message = "Ingreso eliminado.";
         };
         confirmDelete = true;
@@ -494,7 +631,7 @@ else
     private void CloseForms()
     {
         showSourceForm = false;
-        showOneTimeForm = false;
+        showIncomeForm = false;
         formError = null;
         pastWarning = null;
     }

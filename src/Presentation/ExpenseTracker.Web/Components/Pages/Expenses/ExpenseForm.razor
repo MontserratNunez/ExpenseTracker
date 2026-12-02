@@ -1,3 +1,4 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
 @using ExpenseTracker.Core.Application.DTOs.Expenses
 @using ExpenseTracker.Core.Application.DTOs.Settings
 @using ExpenseTracker.Core.Domain.Enums
@@ -9,9 +10,9 @@
             <DataAnnotationsValidator />
             <ErrorAlert Message="@Error" />
 
-            @if (IsEditing && Model.IsRecurring)
+            @if (ConfirmingText is not null)
             {
-                <InlineAlert>Al editar un gasto recurrente se modifican todas sus ocurrencias.</InlineAlert>
+                <InlineAlert>@ConfirmingText</InlineAlert>
             }
 
             <AppInput Label="Nombre" Placeholder="Supermercado" @bind-Value="Model.Name" />
@@ -26,22 +27,44 @@
                 }
             </AppSelect>
 
-            <AppDate TValue="DateOnly" Label="@(Model.IsRecurring ? "Primera ocurrencia" : "Fecha")" @bind-Value="Model.Date" />
+            <AppDate TValue="DateOnly" Label="Fecha" @bind-Value="Model.Date" />
 
-            <AppToggle Label="Es recurrente" @bind-Value="Model.IsRecurring" />
-
-            @if (Model.IsRecurring)
-            {
-                <div class="form-grid">
-                    <AppSelect TValue="Frequency?" Label="Frecuencia" @bind-Value="Model.Frequency">
-                        @foreach (var frequency in Enum.GetValues<Frequency>())
-                        {
-                            <option value="@frequency">@UiLabels.FrequencyName(frequency)</option>
-                        }
-                    </AppSelect>
-                    <AppDate TValue="DateOnly?" Label="Fin (opcional)" @bind-Value="Model.EndDate" />
+            <fieldset class="origin-choice">
+                <legend>¿Con qué pagaste?</legend>
+                <div class="origin-choice__buttons" role="group" aria-label="¿Con qué pagaste?">
+                    <button type="button" class="origin-choice__button" aria-pressed="@(Model.PaymentMethod == PaymentMethod.BankAccount ? "true" : "false")"
+                            @onclick="() => ChooseMethod(PaymentMethod.BankAccount)">
+                        <AppIcon Name="@Icons.BankAccount" Size="16" /> Cuenta
+                    </button>
+                    <button type="button" class="origin-choice__button" aria-pressed="@(Model.PaymentMethod == PaymentMethod.Cash ? "true" : "false")"
+                            @onclick="() => ChooseMethod(PaymentMethod.Cash)">
+                        <AppIcon Name="@Icons.Cash" Size="16" /> Efectivo
+                    </button>
                 </div>
+            </fieldset>
+
+            <AppSelect TValue="int?" Label="@(Model.PaymentMethod == PaymentMethod.Cash ? "Efectivo en" : "Cuenta")" @bind-Value="Model.AccountId">
+                @if (Choices.Count == 0)
+                {
+                    <option value="">No tienes ninguna: créala en Cuentas</option>
+                }
+                @foreach (var account in Choices)
+                {
+                    <option value="@account.Id">@account.Name (@account.Currency)</option>
+                }
+            </AppSelect>
+
+            @if (Account is { } account && account.Currency != Model.Currency)
+            {
+                <MoneyInput Label="@($"Monto cobrado ({account.Currency})")" @bind-Amount="ChargedValue" Currency="account.Currency"
+                            ShowCurrencySelector="false"
+                            Hint="Lo que te cobró la cuenta. Si lo dejas vacío se estima con la tasa." />
             }
+
+            <AppToggle Label="Gasto extraordinario" @bind-Value="Model.IsExtraordinary"
+                       Hint="No se usará para estimar meses futuros." />
+            <AppToggle Label="Es una devolución" @bind-Value="Model.IsRefund"
+                       Hint="Devuelve dinero a la cuenta y baja el gasto de su categoría." />
 
             <AppTextarea Label="Notas" Rows="2" @bind-Value="Model.Notes" />
         </OverlayBody>
@@ -70,11 +93,19 @@
     [Parameter]
     public bool IsEditing { get; set; }
 
+    /// <summary>Set when saving confirms an occurrence of a recurring expense: tells which one.</summary>
+    [Parameter]
+    public string? ConfirmingText { get; set; }
+
     [Parameter, EditorRequired]
     public ExpenseInput Model { get; set; } = new();
 
     [Parameter]
     public List<CategoryDto> Categories { get; set; } = new();
+
+    /// <summary>Active accounts to choose from.</summary>
+    [Parameter]
+    public List<AccountDto> Accounts { get; set; } = new();
 
     [Parameter]
     public string? Error { get; set; }
@@ -87,4 +118,24 @@
 
     [Parameter]
     public EventCallback OnDelete { get; set; }
+
+    private AccountType WantedType => Model.PaymentMethod == PaymentMethod.Cash ? AccountType.Cash : AccountType.Bank;
+
+    private List<AccountDto> Choices => Accounts.Where(a => a.AccountType == WantedType).ToList();
+
+    private AccountDto? Account => Accounts.FirstOrDefault(a => a.Id == Model.AccountId);
+
+    // The charged amount is optional: empty means "estimate it".
+    private decimal ChargedValue
+    {
+        get => Model.ChargedAmount ?? 0m;
+        set => Model.ChargedAmount = value > 0 ? value : null;
+    }
+
+    private void ChooseMethod(PaymentMethod method)
+    {
+        Model.PaymentMethod = method;
+        if (Account?.AccountType != WantedType)
+            Model.AccountId = Choices.FirstOrDefault()?.Id;
+    }
 }

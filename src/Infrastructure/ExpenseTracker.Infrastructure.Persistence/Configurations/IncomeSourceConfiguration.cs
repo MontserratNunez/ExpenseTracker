@@ -12,6 +12,11 @@ public class IncomeSourceConfiguration : IEntityTypeConfiguration<IncomeSource>
         builder.Property(e => e.Name).IsRequired().HasMaxLength(100);
         builder.HasIndex(e => new { e.UserId, e.StartDate });
 
+        builder.HasOne<Account>()
+            .WithMany()
+            .HasForeignKey(e => e.DefaultAccountId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         builder.HasMany(e => e.Revisions)
             .WithOne()
             .HasForeignKey(r => r.IncomeSourceId)

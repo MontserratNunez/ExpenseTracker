@@ -1,5 +1,7 @@
 @page "/gastos"
 @page "/gastos/{year:int}/{month:int}"
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.Budget
 @using ExpenseTracker.Core.Application.DTOs.Expenses
 @using ExpenseTracker.Core.Application.DTOs.Settings
 @using ExpenseTracker.Core.Application.Helpers
@@ -7,9 +9,11 @@
 @using ExpenseTracker.Core.Application.Services
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
-@using ExpenseTracker.Core.Application.DTOs.Budget
 @inject SavingsImpactService SavingsImpact
 @inject ExpenseService ExpenseService
+@inject RecurringExpenseService RecurringService
+@inject AccountService AccountService
+@inject AutoConfirmService AutoConfirm
 @inject CategoryService CategoryService
 @inject CurrencyService CurrencyService
 @inject IDateProvider DateProvider
@@ -24,116 +28,166 @@
     <Actions><AppButton OnClick="StartCreate" Icon="@Icons.Add" Disabled="@loading">Nuevo gasto</AppButton></Actions>
 </PageHeader>
 
-<div class="exp-toolbar">
-    <MonthNavigator Year="CurrentYear" Month="CurrentMonth" OnChange="GoToMonth" LoadYearTotals="ExpenseService.GetYearTotalsAsync" />
-    @if (data is not null)
-    {
-        <dl class="exp-totals">
-            <div>
-                <dt><span class="exp-dot exp-dot--spent" aria-hidden="true"></span>Gastado</dt>
-                <dd><MoneyText Amount="data.TotalSpent" Currency="baseCurrency" /></dd>
-            </div>
-            <div>
-                <dt><span class="exp-dot exp-dot--pending" aria-hidden="true"></span>Pendiente</dt>
-                <dd><MoneyText Amount="data.TotalPending" Currency="baseCurrency" /></dd>
-            </div>
-        </dl>
-    }
+<div class="tabs" role="tablist" aria-label="Vista de gastos" @onkeydown="OnTabKeyDown">
+    <button type="button" role="tab" id="tab-expenses" class="tabs__tab @(tab == Tab.Expenses ? "tabs__tab--active" : null)"
+            aria-selected="@(tab == Tab.Expenses ? "true" : "false")" aria-controls="expenses-panel" tabindex="@(tab == Tab.Expenses ? 0 : -1)"
+            @onclick="() => ShowTabAsync(Tab.Expenses)">Gastos</button>
+    <button type="button" role="tab" id="tab-recurring" class="tabs__tab @(tab == Tab.Recurring ? "tabs__tab--active" : null)"
+            aria-selected="@(tab == Tab.Recurring ? "true" : "false")" aria-controls="expenses-panel" tabindex="@(tab == Tab.Recurring ? 0 : -1)"
+            @onclick="() => ShowTabAsync(Tab.Recurring)">Recurrentes</button>
 </div>
 
 <ErrorAlert @bind-Message="error" />
 <SuccessToast Message="@message" />
 
-@if (loading)
+<div id="expenses-panel" role="tabpanel" aria-labelledby="@(tab == Tab.Expenses ? "tab-expenses" : "tab-recurring")">
+@if (tab == Tab.Recurring)
 {
-    <Skeleton Lines="6" Height="2.75rem" />
+    <RecurringExpensesPanel OpenId="recurringId" OnChanged="ReloadAsync" />
 }
-else if (data is not null)
+else
 {
-    <div class="exp-filters" data-shortcut-focus="filter">
-        <DropdownMenu AriaLabel="Filtrar por categoría" Items="CategoryFilterItems()" Align="DropdownMenu.MenuAlign.Start"
-                      TriggerClass="btn-app btn-app--ghost btn-app--sm">
-            <TriggerContent><AppIcon Name="@Icons.Filter" Size="14" /> <span>@CategoryFilterLabel</span></TriggerContent>
-        </DropdownMenu>
-        <DropdownMenu AriaLabel="Filtrar por tipo" Items="TypeFilterItems()" Align="DropdownMenu.MenuAlign.Start"
-                      TriggerClass="btn-app btn-app--ghost btn-app--sm">
-            <TriggerContent><AppIcon Name="@Icons.Filter" Size="14" /> <span>@TypeFilterLabel</span></TriggerContent>
-        </DropdownMenu>
-        @if (categoryFilter != 0 || typeFilter != TypeFilter.All)
+    <div class="exp-toolbar">
+        <MonthNavigator Year="CurrentYear" Month="CurrentMonth" OnChange="GoToMonth" LoadYearTotals="ExpenseService.GetYearTotalsAsync" />
+        @if (data is not null)
         {
-            <AppButton Variant="AppButton.ButtonVariant.Ghost" Size="AppButton.ButtonSize.Sm" Icon="@Icons.Close" OnClick="ClearFilters">Quitar filtros</AppButton>
+            <dl class="exp-totals">
+                <div>
+                    <dt><span class="exp-dot exp-dot--spent" aria-hidden="true"></span>Gastado</dt>
+                    <dd><MoneyText Amount="data.TotalSpent" Currency="baseCurrency" /></dd>
+                </div>
+                <div>
+                    <dt><span class="exp-dot exp-dot--pending" aria-hidden="true"></span>Pendiente</dt>
+                    <dd><MoneyText Amount="data.TotalPending" Currency="baseCurrency" /></dd>
+                </div>
+            </dl>
         }
     </div>
 
-    <div class="quick-add">
-        <AppIcon Name="@Icons.Add" Size="16" Class="quick-add__icon" />
-        <input type="text" class="quick-add__input" autocomplete="off" maxlength="120"
-               aria-label="Agregar gasto rápido"
-               placeholder="Agregar gasto… ej. Supermercado 700"
-               @bind="quickText" @bind:event="oninput" @onkeydown="OnQuickKeyDownAsync" />
-    </div>
+    @if (loading)
+    {
+        <Skeleton Lines="6" Height="2.75rem" />
+    }
+    else if (data is not null)
+    {
+        <div class="exp-filters" data-shortcut-focus="filter">
+            <DropdownMenu AriaLabel="Filtrar por categoría" Items="CategoryFilterItems()" Align="DropdownMenu.MenuAlign.Start"
+                          TriggerClass="btn-app btn-app--ghost btn-app--sm">
+                <TriggerContent><AppIcon Name="@Icons.Filter" Size="14" /> <span>@CategoryFilterLabel</span></TriggerContent>
+            </DropdownMenu>
+            <DropdownMenu AriaLabel="Filtrar por tipo" Items="TypeFilterItems()" Align="DropdownMenu.MenuAlign.Start"
+                          TriggerClass="btn-app btn-app--ghost btn-app--sm">
+                <TriggerContent><AppIcon Name="@Icons.Filter" Size="14" /> <span>@TypeFilterLabel</span></TriggerContent>
+            </DropdownMenu>
+            <DropdownMenu AriaLabel="Filtrar por origen" Items="OriginFilterItems()" Align="DropdownMenu.MenuAlign.Start"
+                          TriggerClass="btn-app btn-app--ghost btn-app--sm">
+                <TriggerContent><AppIcon Name="@Icons.Filter" Size="14" /> <span>@OriginFilterLabel</span></TriggerContent>
+            </DropdownMenu>
+            @if (categoryFilter != 0 || typeFilter != TypeFilter.All || originFilter != "all")
+            {
+                <AppButton Variant="AppButton.ButtonVariant.Ghost" Size="AppButton.ButtonSize.Sm" Icon="@Icons.Close" OnClick="ClearFilters">Quitar filtros</AppButton>
+            }
+        </div>
 
-    @if (data.Items.Count == 0)
-    {
-        <EmptyState Icon="@Icons.Empty" Title="@($"No hay gastos en {UiLabels.MonthName(CurrentMonth).ToLower()}")"
-                    Description="Registra el primero para ver cómo avanza tu mes.">
-            <Action><AppButton OnClick="StartCreate" Icon="@Icons.Add">Nuevo gasto</AppButton></Action>
-        </EmptyState>
-    }
-    else if (VisibleItems.Count == 0)
-    {
-        <p class="text-muted">Ningún gasto coincide con los filtros.</p>
-    }
-    else
-    {
-        <DayGroupedList TItem="LedgerItem" Items="VisibleItems" DateOf="i => i.Date" AmountOf="i => i.AmountInBase"
-                        Currency="baseCurrency" RowClass="PendingClass">
-            <ItemTemplate Context="i">
-                @if (i.IsReadOnly)
-                {
-                    <div class="exp-row__main">
-                        @RowContent(i, i.Status == LedgerStatus.Pending)
-                    </div>
-                }
-                else
-                {
-                    <button type="button" class="exp-row__main" @onclick="() => StartEdit(i)">
-                        @RowContent(i, i.Status == LedgerStatus.Pending)
-                    </button>
-                    <div class="exp-row__menu">
-                        <DropdownMenu AriaLabel="Más acciones" Items="RowMenu(i)" />
-                    </div>
-                }
-            </ItemTemplate>
-        </DayGroupedList>
+        @if (ToConfirm.Count > 0)
+        {
+            <section class="to-confirm" aria-labelledby="to-confirm-title">
+                <h2 id="to-confirm-title"><AppIcon Name="@Icons.Pending" Size="16" /> Por confirmar</h2>
+                <ul class="to-confirm__list">
+                    @foreach (var item in ToConfirm)
+                    {
+                        var i = item;
+                        <li class="to-confirm__row">
+                            <span class="to-confirm__what">
+                                <strong>@i.Name</strong>
+                                <span class="text-muted">@UiLabels.ShortDate(i.Date) · @i.CategoryName</span>
+                            </span>
+                            <span class="to-confirm__amount"><MoneyText Amount="i.Amount" Currency="i.Currency" /></span>
+                            <span class="to-confirm__actions">
+                                <AppButton Size="AppButton.ButtonSize.Sm" Icon="@Icons.Confirm" AriaLabel="@($"Confirmar {i.Name}")" OnClick="() => StartConfirm(i)">Confirmar</AppButton>
+                                <AppButton Variant="AppButton.ButtonVariant.Ghost" Size="AppButton.ButtonSize.Sm" Icon="@Icons.Skip"
+                                           AriaLabel="@($"Omitir {i.Name}")" OnClick="() => SkipAsync(i)">Omitir</AppButton>
+                            </span>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+
+        <div class="quick-add">
+            <AppIcon Name="@Icons.Add" Size="16" Class="quick-add__icon" />
+            <input type="text" class="quick-add__input" autocomplete="off" maxlength="120"
+                   aria-label="Agregar gasto rápido"
+                   placeholder="Agregar gasto… ej. Supermercado 700"
+                   @bind="quickText" @bind:event="oninput" @onkeydown="OnQuickKeyDownAsync" />
+        </div>
+
+        @if (data.Items.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Empty" Title="@($"No hay gastos en {UiLabels.MonthName(CurrentMonth).ToLower()}")"
+                        Description="Registra el primero para ver cómo avanza tu mes.">
+                <Action><AppButton OnClick="StartCreate" Icon="@Icons.Add">Nuevo gasto</AppButton></Action>
+            </EmptyState>
+        }
+        else if (VisibleItems.Count == 0)
+        {
+            @if (ToConfirm.Count == 0)
+            {
+                <p class="text-muted">Ningún gasto coincide con los filtros.</p>
+            }
+        }
+        else
+        {
+            <DayGroupedList TItem="LedgerItem" Items="VisibleItems" DateOf="i => i.Date" AmountOf="i => i.AmountInBase"
+                            Currency="baseCurrency" RowClass="PendingClass">
+                <ItemTemplate Context="i">
+                    @if (i.IsReadOnly)
+                    {
+                        <div class="exp-row__main">
+                            @RowContent(i)
+                        </div>
+                    }
+                    else if (i.IsExpected)
+                    {
+                        <div class="exp-row__main">
+                            @RowContent(i)
+                        </div>
+                        <div class="exp-row__menu">
+                            <DropdownMenu AriaLabel="Más acciones" Items="ExpectedMenu(i)" />
+                        </div>
+                    }
+                    else
+                    {
+                        <button type="button" class="exp-row__main" @onclick="() => StartEdit(i)">
+                            @RowContent(i)
+                        </button>
+                        <div class="exp-row__menu">
+                            <DropdownMenu AriaLabel="Más acciones" Items="RowMenu(i)" />
+                        </div>
+                    }
+                </ItemTemplate>
+            </DayGroupedList>
+        }
     }
 }
+</div>
 
-<ExpenseForm Visible="showForm" Title="@(editingId is null ? "Nuevo gasto" : "Editar gasto")" IsEditing="editingId is not null"
-             Model="input" Categories="categories" Error="@formError"
+<ExpenseForm Visible="showForm" Title="@(editingId is not null ? "Editar gasto" : input.RecurringExpenseId is not null ? "Confirmar gasto" : "Nuevo gasto")"
+             IsEditing="editingId is not null" ConfirmingText="@confirmingText"
+             Model="input" Categories="categories" Accounts="activeAccounts" Error="@formError"
              OnSave="SaveAsync" OnCancel="CloseForm" OnDelete="AskDelete" />
 
 <ConfirmDialog @bind-Visible="confirmSavings" Title="Este gasto usa tu ahorro" Message="@savingsImpact.Warning"
                ConfirmText="Guardar" ConfirmVariant="AppButton.ButtonVariant.Primary" OnConfirm="CommitAsync" />
 
 <ConfirmDialog @bind-Visible="confirmDelete" Title="Eliminar gasto"
-               Message="¿Eliminar este gasto? Esta acción no se puede deshacer."
+               Message="@(editingIsOccurrence ? "¿Eliminar este gasto? Su ocurrencia volverá a quedar por confirmar." : "¿Eliminar este gasto? Esta acción no se puede deshacer.")"
                ConfirmText="Eliminar" OnConfirm="DeleteAsync" />
-
-<AppModal IsOpen="showRecurringDelete" Title="Gasto recurrente" OnClose="() => { showRecurringDelete = false; return Task.CompletedTask; }">
-    <ChildContent>
-        <p><strong>Finalizar</strong> detiene el gasto desde hoy y conserva el historial de los meses anteriores.</p>
-        <p><strong>Eliminar por completo</strong> borra el gasto y todas sus ocurrencias pasadas y futuras.</p>
-    </ChildContent>
-    <Footer>
-        <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => showRecurringDelete = false" data-autofocus="true">Cancelar</AppButton>
-        <AppButton Variant="AppButton.ButtonVariant.Secondary" OnClick="EndRecurringAsync">Finalizar</AppButton>
-        <AppButton Variant="AppButton.ButtonVariant.Danger" OnClick="DeleteRecurringAsync">Eliminar por completo</AppButton>
-    </Footer>
-</AppModal>
 
 @code {
     private enum TypeFilter { All, OneTime, Recurring }
+
+    private enum Tab { Expenses, Recurring }
 
     [Parameter]
     public int? Year { get; set; }
@@ -149,6 +203,10 @@ else if (data is not null)
     [Parameter, SupplyParameterFromQuery(Name = "editar")]
     public int? EditId { get; set; }
 
+    /// <summary>"?recurrente=ID" opens that recurring expense for editing on arrival (used by the command palette).</summary>
+    [Parameter, SupplyParameterFromQuery(Name = "recurrente")]
+    public int? RecurringLinkId { get; set; }
+
     private int CurrentYear => Year ?? DateProvider.Today.Year;
     private int CurrentMonth => Month ?? DateProvider.Today.Month;
 
@@ -157,29 +215,46 @@ else if (data is not null)
     private string? message;
     private string? formError;
 
+    private Tab tab = Tab.Expenses;
+    private int? recurringId;
+
     private Currency baseCurrency = Currency.DOP;
     private List<CategoryDto> categories = new();
+    private List<AccountDto> allAccounts = new();
+    private List<AccountDto> activeAccounts = new();
     private MonthExpensesDto? data;
     private int loadedYear;
     private int loadedMonth;
 
     private int categoryFilter;
     private TypeFilter typeFilter = TypeFilter.All;
+
+    /// <summary>"all", "bank", "cash" or "acc:ID".</summary>
+    private string originFilter = "all";
+
     private string quickText = string.Empty;
 
     private bool showForm;
     private int? editingId;
-    private bool editingIsRecurring;
+    private bool editingIsOccurrence;
+    private string? confirmingText;
     private ExpenseInput input = new();
     private bool confirmDelete;
-    private bool showRecurringDelete;
+    private bool confirmSavings;
+    private SavingsImpactDto savingsImpact = new();
 
     private static string? PendingClass(LedgerItem item) => item.Status == LedgerStatus.Pending ? "exp-row--pending" : null;
 
-    // The rows shown after the category and type filters; the list component groups them by day.
+    /// <summary>Occurrences whose date arrived and nobody confirmed: they are asked for apart, above the list.</summary>
+    private List<LedgerItem> ToConfirm => data is null
+        ? new List<LedgerItem>()
+        : data.Items.Where(i => i.State == OccurrenceState.ToConfirm).ToList();
+
+    // The rows shown after the filters; the list component groups them by day.
     private List<LedgerItem> VisibleItems => data is null
         ? new List<LedgerItem>()
         : data.Items
+            .Where(i => i.State != OccurrenceState.ToConfirm)
             .Where(i => categoryFilter == 0 || i.CategoryId == categoryFilter)
             .Where(i => typeFilter switch
             {
@@ -187,7 +262,21 @@ else if (data is not null)
                 TypeFilter.Recurring => i.Source == LedgerSource.RecurringExpense,
                 _ => true
             })
+            .Where(MatchesOrigin)
             .ToList();
+
+    private bool MatchesOrigin(LedgerItem item)
+    {
+        if (originFilter == "all")
+            return true;
+        if (item.IsReadOnly)
+            return false;   // debts are paid from the Deudas pages
+
+        if (originFilter.StartsWith("acc:", StringComparison.Ordinal))
+            return item.AccountId.ToString() == originFilter[4..];
+
+        return item.PaymentMethod == (originFilter == "cash" ? PaymentMethod.Cash : PaymentMethod.BankAccount);
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -198,13 +287,25 @@ else if (data is not null)
             return;
         }
 
+        if (RecurringLinkId is { } linkedId && !loading && RendererInfo.IsInteractive)
+        {
+            RecurringLinkId = null;
+            recurringId = linkedId;
+            tab = Tab.Recurring;
+            Navigation.NavigateTo($"/gastos/{CurrentYear}/{CurrentMonth}", replace: true);   // drop the query so a reload does not reopen it
+        }
+
         if (loadedYear != Year || loadedMonth != Month)
         {
             loadedYear = Year.Value;
             loadedMonth = Month.Value;
             message = null;
             loading = true;
-            await RunAsync(LoadAsync);
+            await RunAsync(async () =>
+            {
+                await AutoConfirm.RunAsync();
+                await LoadAsync();
+            });
             loading = false;
         }
 
@@ -227,11 +328,40 @@ else if (data is not null)
     {
         baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
         categories = await CategoryService.ListAsync();
+        allAccounts = await AccountService.ListAsync();
+        activeAccounts = allAccounts.Where(a => a.IsActive).ToList();
         data = await ExpenseService.GetMonthAsync(CurrentYear, CurrentMonth);
+    }
+
+    private async Task ReloadAsync()
+    {
+        await RunAsync(LoadAsync);
+        await InvokeAsync(StateHasChanged);
     }
 
     private void GoToMonth((int Year, int Month) value)
         => Navigation.NavigateTo($"/gastos/{value.Year}/{value.Month}");
+
+    // ---------- Tabs ----------
+
+    private async Task ShowTabAsync(Tab next)
+    {
+        if (tab == next)
+            return;
+
+        tab = next;
+        recurringId = null;
+        message = null;
+        if (next == Tab.Expenses)
+            await ReloadAsync();
+    }
+
+    // Left and right arrows move between the two tabs, as the tab pattern expects.
+    private async Task OnTabKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key is "ArrowLeft" or "ArrowRight")
+            await ShowTabAsync(tab == Tab.Expenses ? Tab.Recurring : Tab.Expenses);
+    }
 
     // ---------- Filters ----------
 
@@ -243,6 +373,14 @@ else if (data is not null)
         TypeFilter.OneTime => "Únicos",
         TypeFilter.Recurring => "Recurrentes",
         _ => "Tipo"
+    };
+
+    private string OriginFilterLabel => originFilter switch
+    {
+        "bank" => "Cuentas de banco",
+        "cash" => "Efectivo",
+        var f when f.StartsWith("acc:", StringComparison.Ordinal) => allAccounts.FirstOrDefault(a => a.Id.ToString() == f[4..])?.Name ?? "Origen",
+        _ => "Origen"
     };
 
     private IReadOnlyList<DropdownMenuItem> CategoryFilterItems()
@@ -263,6 +401,22 @@ else if (data is not null)
         FilterItem("Recurrentes", typeFilter == TypeFilter.Recurring, () => typeFilter = TypeFilter.Recurring)
     };
 
+    private IReadOnlyList<DropdownMenuItem> OriginFilterItems()
+    {
+        var items = new List<DropdownMenuItem>
+        {
+            FilterItem("Todos los orígenes", originFilter == "all", () => originFilter = "all"),
+            FilterItem("Cuentas de banco", originFilter == "bank", () => originFilter = "bank"),
+            FilterItem("Efectivo", originFilter == "cash", () => originFilter = "cash")
+        };
+        items.AddRange(allAccounts.Select(a =>
+        {
+            var key = $"acc:{a.Id}";
+            return FilterItem(a.Name, originFilter == key, () => originFilter = key);
+        }));
+        return items;
+    }
+
     // The chosen option carries a check mark: the state never depends on color alone.
     private DropdownMenuItem FilterItem(string label, bool selected, Action choose)
         => new(label, selected ? Icons.Paid : null, EventCallback.Factory.Create(this, choose));
@@ -271,11 +425,23 @@ else if (data is not null)
     {
         categoryFilter = 0;
         typeFilter = TypeFilter.All;
+        originFilter = "all";
     }
 
     // ---------- Rows ----------
 
-    private RenderFragment RowContent(LedgerItem i, bool pending) => __builder =>
+    private string OriginText(LedgerItem i)
+    {
+        if (i.IsReadOnly)
+            return string.Empty;
+        if (i.PaymentMethod is PaymentMethod.Unspecified && !i.IsExpected)
+            return "Sin especificar";
+
+        var name = allAccounts.FirstOrDefault(a => a.Id == i.AccountId)?.Name;
+        return name ?? (i.IsExpected ? "origen por elegir" : "Sin especificar");
+    }
+
+    private RenderFragment RowContent(LedgerItem i) => __builder =>
     {
         <CategoryChip Name="@i.CategoryName" Color="@i.CategoryColor" Icon="@i.CategoryIcon" ShowName="false" Class="exp-row__chip" />
         <span class="exp-row__text">
@@ -292,12 +458,28 @@ else if (data is not null)
                 {
                     <Badge Tone="Badge.BadgeTone.Blue" Icon="@Icons.Recurring">@UiLabels.FrequencyName(i.Frequency.Value)</Badge>
                 }
-                @if (pending)
+                else if (i.IsRecurring && !i.IsExpected)
+                {
+                    <Badge Tone="Badge.BadgeTone.Blue" Icon="@Icons.Recurring">Recurrente</Badge>
+                }
+                @if (i.IsRefund)
+                {
+                    <Badge Tone="Badge.BadgeTone.Green" Icon="@Icons.TrendDown">Devolución</Badge>
+                }
+                @if (i.IsExtraordinary)
+                {
+                    <Badge Tone="Badge.BadgeTone.Amber">Extraordinario</Badge>
+                }
+                @if (i.State == OccurrenceState.Scheduled)
+                {
+                    <Badge Tone="Badge.BadgeTone.Gray" Icon="@Icons.Pending">Programado</Badge>
+                }
+                else if (i.Status == LedgerStatus.Pending)
                 {
                     <Badge Tone="Badge.BadgeTone.Gray" Icon="@Icons.Pending">Pendiente</Badge>
                 }
             </span>
-            <span class="exp-row__category">@i.CategoryName</span>
+            <span class="exp-row__category">@i.CategoryName@(OriginText(i) is { Length: > 0 } origin ? $" · {origin}" : "")</span>
         </span>
         <span class="exp-row__amount">
             <MoneyText Amount="i.Amount" Currency="i.Currency" />
@@ -313,6 +495,12 @@ else if (data is not null)
         new DropdownMenuItem("Editar", Icons.Edit, EventCallback.Factory.Create(this, () => StartEdit(item))),
         new DropdownMenuItem("Duplicar", Icons.Duplicate, EventCallback.Factory.Create(this, () => StartDuplicate(item))),
         new DropdownMenuItem("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => StartDelete(item)), danger: true)
+    };
+
+    private IReadOnlyList<DropdownMenuItem> ExpectedMenu(LedgerItem item) => new[]
+    {
+        new DropdownMenuItem("Confirmar", Icons.Confirm, EventCallback.Factory.Create(this, () => StartConfirm(item))),
+        new DropdownMenuItem("Omitir", Icons.Skip, EventCallback.Factory.Create(this, () => SkipAsync(item)))
     };
 
     // ---------- Quick add ----------
@@ -331,16 +519,29 @@ else if (data is not null)
                 categoryId = null;   // the last category was deactivated: let the user choose
 
             editingId = null;
-            editingIsRecurring = false;
+            editingIsOccurrence = false;
+            confirmingText = null;
             input = new ExpenseInput
             {
                 Name = name,
                 Amount = amount ?? 0m,
                 Currency = baseCurrency,
                 CategoryId = categoryId ?? 0,
-                Date = DateProvider.Today,
-                Frequency = Frequency.Monthly
+                Date = DateProvider.Today
             };
+
+            // What it was paid with the last time: the same name is usually paid the same way.
+            var origin = await ExpenseService.GetLastOriginAsync(name);
+            if (origin is { AccountId: { } lastAccount } && activeAccounts.Any(a => a.Id == lastAccount))
+            {
+                input.PaymentMethod = origin.Value.Method;
+                input.AccountId = lastAccount;
+            }
+            else
+            {
+                ApplyDefaultOrigin(input);
+            }
+
             quickText = string.Empty;
             showForm = true;
         });
@@ -348,20 +549,30 @@ else if (data is not null)
 
     // ---------- Create / edit ----------
 
+    // Cash first: it is the account everyone has.
+    private void ApplyDefaultOrigin(ExpenseInput target)
+    {
+        var account = activeAccounts.FirstOrDefault(a => a.AccountType == AccountType.Cash) ?? activeAccounts.FirstOrDefault();
+        target.PaymentMethod = account?.AccountType == AccountType.Bank ? PaymentMethod.BankAccount : PaymentMethod.Cash;
+        target.AccountId = account?.Id;
+    }
+
     private void StartCreate()
     {
         ClearMessages();
+        tab = Tab.Expenses;
         editingId = null;
-        editingIsRecurring = false;
+        editingIsOccurrence = false;
+        confirmingText = null;
 
         var today = DateProvider.Today;
         var inShownMonth = today.Year == CurrentYear && today.Month == CurrentMonth;
         input = new ExpenseInput
         {
             Currency = baseCurrency,
-            Date = inShownMonth ? today : new DateOnly(CurrentYear, CurrentMonth, 1),
-            Frequency = Frequency.Monthly
+            Date = inShownMonth ? today : new DateOnly(CurrentYear, CurrentMonth, 1)
         };
+        ApplyDefaultOrigin(input);
         showForm = true;
     }
 
@@ -375,25 +586,100 @@ else if (data is not null)
             var expense = await ExpenseService.GetByIdAsync(id)
                 ?? throw new InvalidOperationException("El gasto ya no existe.");
             editingId = expense.Id;
-            editingIsRecurring = expense.IsRecurring;
+            editingIsOccurrence = expense.RecurringExpenseId is not null;
+            confirmingText = null;
             input = ToInput(expense);
+
+            // A migrated expense has no origin: it asks for one before it can be saved again.
+            if (input.PaymentMethod is not (PaymentMethod.BankAccount or PaymentMethod.Cash))
+                ApplyDefaultOrigin(input);
+
             showForm = true;
         });
     }
 
-    // A copy is a new expense with the same values (one-time ones start today).
+    // A copy is a new expense with the same values (it starts today).
     private async Task StartDuplicate(LedgerItem item)
     {
         ClearMessages();
         await RunAsync(async () =>
         {
-            var expense = await LoadExpenseAsync(item);
+            var expense = await ExpenseService.GetByIdAsync(item.SourceId)
+                ?? throw new InvalidOperationException("El gasto ya no existe.");
             editingId = null;
-            editingIsRecurring = false;
+            editingIsOccurrence = false;
+            confirmingText = null;
             input = ToInput(expense);
-            if (!expense.IsRecurring)
-                input.Date = DateProvider.Today;
+            input.RecurringExpenseId = null;
+            input.OccurrenceDate = null;
+            input.Date = DateProvider.Today;
+            if (input.PaymentMethod is not (PaymentMethod.BankAccount or PaymentMethod.Cash))
+                ApplyDefaultOrigin(input);
             showForm = true;
+        });
+    }
+
+    // Confirming an expected occurrence: the form proposes what the template says, and the real amount can be typed.
+    private void StartConfirm(LedgerItem item)
+    {
+        ClearMessages();
+        editingId = null;
+        editingIsOccurrence = false;
+
+        var occurrence = item.OccurrenceDate ?? item.Date;
+        var today = DateProvider.Today;
+        confirmingText = $"Confirmando «{item.Name}» del {UiLabels.ShortDate(occurrence)}. Cambia el monto si fue distinto.";
+        input = new ExpenseInput
+        {
+            Name = item.Name,
+            Amount = item.Amount,
+            Currency = item.Currency,
+            CategoryId = item.CategoryId ?? 0,
+            Date = occurrence > today ? today : occurrence,
+            PaymentMethod = item.PaymentMethod,
+            AccountId = item.AccountId,
+            RecurringExpenseId = item.RecurringExpenseId,
+            OccurrenceDate = occurrence
+        };
+
+        if (input.PaymentMethod is not (PaymentMethod.BankAccount or PaymentMethod.Cash) || !activeAccounts.Any(a => a.Id == input.AccountId))
+            ApplyDefaultOrigin(input);
+
+        showForm = true;
+    }
+
+    private async Task SkipAsync(LedgerItem item)
+    {
+        ClearMessages();
+        var templateId = item.RecurringExpenseId!.Value;
+        var occurrence = item.OccurrenceDate ?? item.Date;
+        await RunAsync(async () =>
+        {
+            await RecurringService.SkipAsync(templateId, occurrence);
+            Toasts.Show(ToastKind.Success, $"«{item.Name}» omitido este mes.", "Deshacer", () => UnskipAsync(templateId, occurrence));
+            await LoadAsync();
+        });
+    }
+
+    private async Task UnskipAsync(int templateId, DateOnly occurrence)
+    {
+        try
+        {
+            await RecurringService.UnskipAsync(templateId, occurrence);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            Toasts.ShowError(ex.Message);
+            return;
+        }
+
+        await InvokeAsync(async () =>
+        {
+            if (disposed)
+                return;
+
+            await RunAsync(LoadAsync);
+            StateHasChanged();
         });
     }
 
@@ -402,16 +688,13 @@ else if (data is not null)
         ClearMessages();
         await RunAsync(async () =>
         {
-            var expense = await LoadExpenseAsync(item);
+            var expense = await ExpenseService.GetByIdAsync(item.SourceId)
+                ?? throw new InvalidOperationException("El gasto ya no existe.");
             editingId = expense.Id;
-            editingIsRecurring = expense.IsRecurring;
+            editingIsOccurrence = expense.RecurringExpenseId is not null;
             AskDelete();
         });
     }
-
-    private async Task<ExpenseDto> LoadExpenseAsync(LedgerItem item)
-        => await ExpenseService.GetByIdAsync(item.SourceId)
-            ?? throw new InvalidOperationException("El gasto ya no existe.");
 
     private static ExpenseInput ToInput(ExpenseDto expense) => new()
     {
@@ -420,14 +703,15 @@ else if (data is not null)
         Currency = expense.Currency,
         CategoryId = expense.CategoryId,
         Date = expense.Date,
-        IsRecurring = expense.IsRecurring,
-        Frequency = expense.Frequency ?? Frequency.Monthly,
-        EndDate = expense.EndDate,
+        PaymentMethod = expense.PaymentMethod,
+        AccountId = expense.AccountId,
+        ChargedAmount = expense.ChargedAmount,
+        RecurringExpenseId = expense.RecurringExpenseId,
+        OccurrenceDate = expense.OccurrenceDate,
+        IsExtraordinary = expense.IsExtraordinary,
+        IsRefund = expense.IsRefund,
         Notes = expense.Notes
     };
-
-    private bool confirmSavings;
-    private SavingsImpactDto savingsImpact = new();
 
     // The expense is always allowed: when it starts using the savings it only asks first.
     private async Task SaveAsync()
@@ -456,15 +740,16 @@ else if (data is not null)
         formError = null;
         try
         {
-
             var isNew = editingId is null;
+            var confirming = input.RecurringExpenseId is not null && isNew;
             if (isNew)
                 await ExpenseService.CreateAsync(input);
             else
                 await ExpenseService.UpdateAsync(editingId!.Value, input);
 
             CloseForm();
-            message = $"{(isNew ? "Gasto guardado." : "Gasto actualizado.")} {savingsImpact.Effect}".TrimEnd();
+            var text = confirming ? "Gasto confirmado." : isNew ? "Gasto guardado." : "Gasto actualizado.";
+            message = $"{text} {savingsImpact.Effect}".TrimEnd();
             error = null;
             await LoadAsync();
         }
@@ -488,25 +773,10 @@ else if (data is not null)
             return;
 
         showForm = false;
-        if (editingIsRecurring)
-            showRecurringDelete = true;
-        else
-            confirmDelete = true;
+        confirmDelete = true;
     }
 
     private Task DeleteAsync() => DeleteWithUndoAsync("Gasto eliminado.");
-
-    private async Task DeleteRecurringAsync()
-    {
-        showRecurringDelete = false;
-        await DeleteWithUndoAsync("Gasto recurrente eliminado por completo.");
-    }
-
-    private async Task EndRecurringAsync()
-    {
-        showRecurringDelete = false;
-        await FinishDeleteAsync(() => ExpenseService.EndAsync(editingId!.Value), "Gasto recurrente finalizado; se conserva el historial.");
-    }
 
     // Deleting offers "Deshacer": the expense is created again with the values it had.
     private async Task DeleteWithUndoAsync(string successMessage)
@@ -565,7 +835,7 @@ else if (data is not null)
     // N opens the new expense panel of the month on screen, the arrows change the month and / goes to the filters.
     private async Task OnShortcutAsync(ShortcutEventArgs e)
     {
-        if (showForm)
+        if (showForm || confirmSavings || confirmDelete)
             return;
 
         switch (e.Key)
@@ -574,8 +844,8 @@ else if (data is not null)
                 e.Handled = true;
                 StartCreate();
                 break;
-            case "ArrowLeft":
-            case "ArrowRight":
+            case "ArrowLeft" when tab == Tab.Expenses:
+            case "ArrowRight" when tab == Tab.Expenses:
                 e.Handled = true;
                 ShiftMonth(e.Key == "ArrowLeft" ? -1 : 1);
                 break;
@@ -596,17 +866,6 @@ else if (data is not null)
             return;
 
         GoToMonth((index / 12, index % 12 + 1));
-    }
-
-    private async Task FinishDeleteAsync(Func<Task> action, string successMessage)
-    {
-        ClearMessages();
-        await RunAsync(async () =>
-        {
-            await action();
-            message = successMessage;
-            await LoadAsync();
-        });
     }
 
     // ---------- Shared ----------

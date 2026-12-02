@@ -88,6 +88,8 @@ public class DashboardService
 
         return items
             .Where(i => i.Status == LedgerStatus.Pending && i.Source is LedgerSource.RecurringExpense or LedgerSource.DebtInstallment)
+            // An occurrence whose date passed is asked for in "Por confirmar": it is not a payment that is coming.
+            .Where(i => i.Source != LedgerSource.RecurringExpense || i.Date >= today)
             .Where(i => i.Date <= limit)
             .Select(i => new UpcomingPaymentDto
             {

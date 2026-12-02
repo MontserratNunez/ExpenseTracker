@@ -11,7 +11,6 @@ public class GoalService
     private readonly IRepository<Goal> _goals;
     private readonly IRepository<Category> _categories;
     private readonly IExpenseRepository _expenses;
-    private readonly CurrencyService _currency;
     private readonly BudgetService _budget;
     private readonly IDateProvider _dateProvider;
 
@@ -19,14 +18,12 @@ public class GoalService
         IRepository<Goal> goals,
         IRepository<Category> categories,
         IExpenseRepository expenses,
-        CurrencyService currency,
         BudgetService budget,
         IDateProvider dateProvider)
     {
         _goals = goals;
         _categories = categories;
         _expenses = expenses;
-        _currency = currency;
         _budget = budget;
         _dateProvider = dateProvider;
     }
@@ -83,13 +80,7 @@ public class GoalService
         // One pair of queries covers every goal; each goal then filters in memory.
         var from = periods.Values.Min(p => p.Start);
         var to = periods.Values.Max(p => p.End);
-        var oneTime = await _expenses.GetOneTimeByRangeAsync(from, to);
-
-        var recurringTo = to < today ? to : today;
-        var recurring = recurringTo >= from
-            ? await _expenses.GetActiveRecurringAsync(from, recurringTo)
-            : new List<Expense>();
-        var converter = recurring.Count > 0 ? await _currency.GetConverterAsync() : null;
+        var expenses = await _expenses.GetByRangeAsync(from, to);
 
         var categories = (await _categories.ListAsync()).ToDictionary(c => c.Id);
         var assigned = await _budget.GetAssignedByCategoryAsync();
@@ -99,7 +90,7 @@ public class GoalService
         {
             var (start, end) = periods[goal.Id];
             var progress = goal.CategoryId is { } categoryId
-                ? SumProgress(categoryId, start, end, today, oneTime, recurring, converter)
+                ? SumProgress(categoryId, start, end, expenses)
                 : 0m;
 
             categories.TryGetValue(goal.CategoryId ?? 0, out var category);
@@ -128,27 +119,11 @@ public class GoalService
         return (goal.StartDate, goal.EndDate);
     }
 
-    // Spent so far: one-time expenses in the period, plus recurring occurrences that already happened.
-    private static decimal SumProgress(
-        int categoryId, DateOnly start, DateOnly end, DateOnly today,
-        List<Expense> oneTime, List<Expense> recurring, CurrencyConverter? converter)
-    {
-        var total = oneTime
+    // Spent so far: the real expenses of the category in the period (a refund lowers it).
+    private static decimal SumProgress(int categoryId, DateOnly start, DateOnly end, List<Expense> expenses)
+        => expenses
             .Where(e => e.CategoryId == categoryId && e.Date >= start && e.Date <= end)
-            .Sum(e => e.AmountInBase);
-
-        var upTo = end < today ? end : today;
-        if (upTo < start)
-            return total;
-
-        foreach (var expense in recurring.Where(e => e.CategoryId == categoryId && e.Frequency is not null))
-        {
-            var dates = RecurrenceCalculator.GetOccurrences(expense.Date, expense.Frequency!.Value, expense.EndDate, start, upTo);
-            total += dates.Sum(date => converter!.ToBase(expense.Amount, expense.Currency, date));
-        }
-
-        return total;
-    }
+            .Sum(e => e.SignedAmountInBase);
 
     private static GoalStatusDto Evaluate(Goal goal, DateOnly start, DateOnly end, DateOnly today, decimal progress, decimal? planned)
     {

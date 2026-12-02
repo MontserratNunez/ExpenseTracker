@@ -39,7 +39,7 @@ public class QueryCountTests : IDisposable
     private MonthlyLedgerService CreateLedger()
     {
         var currency = new CurrencyService(new Repository<UserSettings>(_factory), new Repository<ExchangeRate>(_factory), _dates);
-        return new MonthlyLedgerService(new ExpenseRepository(_factory), new DebtRepository(_factory), currency, _dates);
+        return new MonthlyLedgerService(new ExpenseRepository(_factory), new RecurringExpenseRepository(_factory), new DebtRepository(_factory), currency, _dates);
     }
 
     private async Task SeedBaseCurrencyDataAsync()
@@ -49,10 +49,10 @@ public class QueryCountTests : IDisposable
 
         await expenses.AddAsync(new Expense { Name = "Super", Currency = Currency.DOP, Amount = 100, AmountInBase = 100, CategoryId = 1, Date = new DateOnly(2026, 11, 3) });
         await expenses.AddAsync(new Expense { Name = "Cine", Currency = Currency.DOP, Amount = 50, AmountInBase = 50, CategoryId = 1, Date = new DateOnly(2026, 11, 8) });
-        await expenses.AddAsync(new Expense
+        await new RecurringExpenseRepository(_factory).AddAsync(new RecurringExpense
         {
-            Name = "Luz", Currency = Currency.DOP, Amount = 1300, AmountInBase = 1300, CategoryId = 1, Type = ExpenseType.Recurring,
-            Frequency = Frequency.Monthly, Date = new DateOnly(2026, 1, 20)
+            Name = "Luz", Currency = Currency.DOP, Amount = 1300, CategoryId = 1,
+            Frequency = Frequency.Monthly, StartDate = new DateOnly(2026, 1, 20)
         });
 
         for (var i = 1; i <= 3; i++)
@@ -73,7 +73,7 @@ public class QueryCountTests : IDisposable
         var items = await ledger.GetMonthAsync(2026, 11);
 
         Assert.NotEmpty(items);
-        Assert.Equal(4, _counter.Count); // one-time, recurring, debts with payments (no N+1) and settings
+        Assert.Equal(6, _counter.Count); // expenses, confirmed occurrences, templates, skipped ones, debts with payments (no N+1) and settings
     }
 
     [Fact]
@@ -105,28 +105,28 @@ public class QueryCountTests : IDisposable
             context.ExchangeRates.Add(new ExchangeRate { Currency = Currency.USD, RateToBase = 60m, EffectiveFrom = new DateOnly(2026, 11, 1) });
             context.SaveChanges();
         }
-        await new ExpenseRepository(_factory).AddAsync(new Expense
+        await new RecurringExpenseRepository(_factory).AddAsync(new RecurringExpense
         {
-            Name = "Netflix", Amount = 10, Currency = Currency.USD, AmountInBase = 600, CategoryId = 1, Type = ExpenseType.Recurring,
-            Frequency = Frequency.Monthly, Date = new DateOnly(2026, 1, 15)
+            Name = "Netflix", Amount = 10, Currency = Currency.USD, CategoryId = 1,
+            Frequency = Frequency.Monthly, StartDate = new DateOnly(2026, 1, 15)
         });
         var ledger = CreateLedger();
 
         _counter.Reset();
         await ledger.GetMonthAsync(2026, 11);
 
-        Assert.Equal(5, _counter.Count);
+        Assert.Equal(7, _counter.Count);
     }
 
     [Fact]
-    public async Task EmptyMonth_ForANewUser_UsesThreeQueries()
+    public async Task EmptyMonth_ForANewUser_UsesFiveQueries()
     {
         var ledger = CreateLedger();
 
         _counter.Reset();
         Assert.Empty(await ledger.GetMonthAsync(2026, 11));
 
-        Assert.Equal(3, _counter.Count);
+        Assert.Equal(5, _counter.Count);
     }
 
     private sealed class CountingInterceptor : DbCommandInterceptor

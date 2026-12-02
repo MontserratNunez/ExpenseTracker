@@ -19,13 +19,17 @@ public class GoalServiceTests
     private readonly FakeRepository<UserSettings> _settings = new();
     private readonly FakeRepository<ExchangeRate> _rates = new();
     private readonly FakeIncomeSourceRepository _sources = new();
-    private readonly FakeRepository<OneTimeIncome> _oneTime = new();
     private readonly FakeRepository<BudgetAllocation> _allocations = new();
     private readonly FakeBudgetPlanRepository _plans = new();
     private readonly FakeRepository<Goal> _goals = new();
     private readonly FakeDebtRepository _debts = new();
     private readonly FakeExpenseRepository _expenses;
     private readonly FixedDateProvider _dates = new(new DateOnly(2026, 2, 28));
+    private readonly FakeRepository<SkippedOccurrence> _skipped = new();
+    private readonly FakeRepository<Account> _accounts = FakeAccounts.WithCash();
+    private readonly FakeRepository<Income> _incomes = new();
+    private FakeRecurringExpenseRepository? _recurringFake;
+    private FakeRecurringExpenseRepository _recurring => _recurringFake ??= new FakeRecurringExpenseRepository(_categories, _skipped);
     private readonly CurrencyService _currency;
     private readonly ExpenseService _expenseService;
     private readonly BudgetService _budget;
@@ -39,11 +43,11 @@ public class GoalServiceTests
         _categories.Items.Add(new Category { Id = Food, Name = "Comida", Color = "#E67E22" });
 
         _currency = new CurrencyService(_settings, _rates, _dates);
-        var income = new IncomeService(_sources, _oneTime, _plans, _currency, _dates);
-        var ledger = new MonthlyLedgerService(_expenses, _debts, _currency, _dates);
-        _expenseService = new ExpenseService(_expenses, _categories, _currency, ledger, _dates);
+        var income = new IncomeService(_sources, _incomes, _plans, _accounts, _skipped, _currency, _dates);
+        var ledger = new MonthlyLedgerService(_expenses, _recurring, _debts, _currency, _dates);
+        _expenseService = new ExpenseService(_expenses, _categories, _accounts, _recurring, _currency, ledger, _dates);
         _budget = new BudgetService(_plans, _categories, _expenses, ledger, income, _dates);
-        _service = new GoalService(_goals, _categories, _expenses, _currency, _budget, _dates);
+        _service = new GoalService(_goals, _categories, _expenses, _budget, _dates);
     }
 
     private static GoalInput Annual200k(int year = 2026) => new()
@@ -52,7 +56,7 @@ public class GoalServiceTests
     };
 
     private Task SaveAsync(decimal amount, DateOnly date, int category = Savings)
-        => _expenseService.CreateAsync(new ExpenseInput { Name = "Aporte", Amount = amount, Date = date, CategoryId = category });
+        => _expenseService.CreateAsync(new ExpenseInput { AccountId = FakeAccounts.CashId, Name = "Aporte", Amount = amount, Date = date, CategoryId = category });
 
     private async Task<GoalStatusDto> StatusAsync() => Assert.Single(await _service.GetGoalsStatusAsync());
 
@@ -103,28 +107,36 @@ public class GoalServiceTests
     }
 
     [Fact]
-    public async Task Progress_CountsRecurringContributionsAlreadyMade_NotFutureOnes()
+    public async Task Progress_CountsTheOccurrencesThatWereConfirmed_NotTheExpectedOnes()
     {
         await _service.CreateAsync(Annual200k());
-        await _expenseService.CreateAsync(new ExpenseInput
+        await _recurring.AddAsync(new RecurringExpense
         {
-            Name = "Ahorro automatico", Amount = 5_000m, CategoryId = Savings, IsRecurring = true,
-            Frequency = Frequency.Monthly, Date = new DateOnly(2026, 1, 15)
+            Name = "Ahorro automatico", Amount = 5_000m, CategoryId = Savings, Frequency = Frequency.Monthly,
+            StartDate = new DateOnly(2026, 1, 15), IsActive = true
         });
 
-        // Today is Feb 28: Jan 15 and Feb 15 happened; Mar 15 onwards have not.
-        Assert.Equal(10_000m, (await StatusAsync()).Progress);
+        // Today is Feb 28: Jan 15 and Feb 15 are expected, but nobody confirmed them yet.
+        Assert.Equal(0m, (await StatusAsync()).Progress);
+
+        await _expenseService.CreateAsync(new ExpenseInput
+        {
+            AccountId = FakeAccounts.CashId, Name = "Ahorro automatico", Amount = 5_000m, CategoryId = Savings,
+            Date = new DateOnly(2026, 1, 15), RecurringExpenseId = 1, OccurrenceDate = new DateOnly(2026, 1, 15)
+        });
+
+        Assert.Equal(5_000m, (await StatusAsync()).Progress);
     }
 
     [Fact]
-    public async Task Progress_ForeignCurrencyRecurring_IsConvertedToBase()
+    public async Task Progress_ForeignCurrencyExpense_IsConvertedToBase()
     {
         await _currency.SetRateAsync(new ExchangeRateInput { Currency = Currency.USD, RateToBase = 60m });
         await _service.CreateAsync(Annual200k());
         await _expenseService.CreateAsync(new ExpenseInput
         {
-            Name = "Ahorro USD", Amount = 100m, Currency = Currency.USD, CategoryId = Savings, IsRecurring = true,
-            Frequency = Frequency.Monthly, Date = new DateOnly(2026, 2, 1)
+            AccountId = FakeAccounts.CashId, Name = "Ahorro USD", Amount = 100m, Currency = Currency.USD, CategoryId = Savings,
+            Date = new DateOnly(2026, 2, 1)
         });
 
         Assert.Equal(6_000m, (await StatusAsync()).Progress);

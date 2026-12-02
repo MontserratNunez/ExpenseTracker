@@ -68,6 +68,8 @@ else
                     <option value="@StatementFilter.All">Todos</option>
                     <option value="@StatementFilter.Transfers">Transferencias</option>
                     <option value="@StatementFilter.Adjustments">Ajustes</option>
+                    <option value="@StatementFilter.Incomes">Ingresos</option>
+                    <option value="@StatementFilter.Expenses">Gastos</option>
                 </select>
             </label>
         </div>
@@ -103,7 +105,7 @@ else
                             <span class="sr-only">Saldo: </span><MoneyText Amount="l.BalanceAfter" Currency="account.Currency" />
                         </span>
                         <span class="statement__menu">
-                            @if (l.Kind != StatementKind.Opening)
+                            @if (l.Kind is StatementKind.TransferIn or StatementKind.TransferOut or StatementKind.Adjustment)
                             {
                                 <DropdownMenu AriaLabel="@($"Acciones del movimiento del {l.Date:d}")" Items="Menu(l)" />
                             }
@@ -169,6 +171,8 @@ else
     {
         StatementKind.Opening => Icons.Accounts,
         StatementKind.Adjustment => Icons.Adjust,
+        StatementKind.Income => Icons.Incomes,
+        StatementKind.Expense or StatementKind.Refund => Icons.Expenses,
         _ => Icons.Transfer
     };
 
