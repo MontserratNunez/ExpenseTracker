@@ -406,26 +406,28 @@ public class MigratedFormsTests : UiTestContext
 
     // ================= GoalForm =================
 
+    private static readonly List<AccountDto> SavingsAccounts = new() { new AccountDto { Id = 7, Name = "Alcancía", Currency = Currency.DOP } };
+
     private IRenderedComponent<GoalForm> RenderGoal(GoalInput model)
         => Render<GoalForm>(p => p
-            .Add(f => f.Visible, true).Add(f => f.Model, model).Add(f => f.Categories, Categories)
+            .Add(f => f.Visible, true).Add(f => f.Model, model).Add(f => f.Accounts, SavingsAccounts)
             .Add(f => f.Currency, Currency.USD).Add(f => f.OnSave, OnSave).Add(f => f.OnCancel, OnCancel));
 
     [Fact]
     public void GoalForm_AnnualGoal_Saves()
     {
-        var model = new GoalInput { Period = GoalPeriod.Annual, Year = 2026 };
+        var model = new GoalInput { Period = GoalPeriod.Annual, Year = 2026, TrackingMode = GoalTrackingMode.AccountBalance };
         var cut = RenderGoal(model);
         Assert.Equal("US$", cut.Find(".field-group__affix--start").TextContent);
 
         Fill(cut, "Nombre", "Ahorro de 200,000 anualmente");
         Fill(cut, "Monto objetivo", "200,000");
-        Fill(cut, "Categoría vinculada", "2");
+        cut.Find(".goal-accounts input").Change(true);
         Submit(cut);
 
         Assert.Equal(1, saved);
         Assert.Equal(200_000m, model.TargetAmount);
-        Assert.Equal(2, model.CategoryId);
+        Assert.Equal(new[] { 7 }, model.AccountIds);
         Assert.Equal(2026, model.Year);
     }
 
@@ -449,14 +451,14 @@ public class MigratedFormsTests : UiTestContext
     }
 
     [Fact]
-    public void GoalForm_WithoutCategory_ShowsTheMessage()
+    public void GoalForm_OffersTheAccountsOnlyWhenMeasuredByBalance()
     {
-        var cut = RenderGoal(new GoalInput { Name = "x", TargetAmount = 100, Period = GoalPeriod.Annual, Year = 2026 });
+        var cut = RenderGoal(new GoalInput { Period = GoalPeriod.Annual, Year = 2026 });
+        Assert.Empty(cut.FindAll(".goal-accounts"));
 
-        Submit(cut);
+        Fill(cut, "Cómo se mide", "AccountBalance");
 
-        Assert.Equal(0, saved);
-        cut.WaitForAssertion(() => Assert.Contains("Seleccione la categoría vinculada.", Errors(cut)));
+        Assert.Contains("Alcancía", cut.Find(".goal-accounts").TextContent);
     }
 
     // ================= AllocationForm =================

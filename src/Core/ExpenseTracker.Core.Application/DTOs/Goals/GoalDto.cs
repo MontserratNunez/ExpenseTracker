@@ -10,8 +10,12 @@ public class GoalDto
     public GoalPeriod Period { get; set; }
     public DateOnly StartDate { get; set; }
     public DateOnly EndDate { get; set; }
-    public int? CategoryId { get; set; }
-    public string? CategoryName { get; set; }
+    public GoalTrackingMode TrackingMode { get; set; }
+
+    /// <summary>Linked savings accounts (only for goals measured by balance).</summary>
+    public List<int> AccountIds { get; set; } = new();
+
+    public List<string> AccountNames { get; set; } = new();
     public string? Icon { get; set; }
 }
 
@@ -37,7 +41,7 @@ public class GoalStatusDto
 {
     public GoalDto Goal { get; set; } = new();
 
-    /// <summary>Spent on the linked category within the goal period (base currency).</summary>
+    /// <summary>Money saved within the goal period (base currency). Negative when more left than came in.</summary>
     public decimal Progress { get; set; }
 
     public decimal ProgressPercent { get; set; }
@@ -62,9 +66,12 @@ public class GoalStatusDto
 
     public GoalState State { get; set; }
 
-    /// <summary>Monthly amount the Plan assigns to the goal's category, or null if it has no allocation.</summary>
+    /// <summary>Savings reserve of next month's plan, or null when no plan rules it.</summary>
     public decimal? PlannedMonthly { get; set; }
 
-    /// <summary>True when the goal needs more per month than the Plan assigns to its category.</summary>
+    /// <summary>True when the goal needs more per month than that reserve.</summary>
     public bool PlanBelowRequired { get; set; }
+
+    /// <summary>Reserve that would cover the goal (meaningful when <see cref="PlanBelowRequired"/>).</summary>
+    public decimal SuggestedReserve { get; set; }
 }

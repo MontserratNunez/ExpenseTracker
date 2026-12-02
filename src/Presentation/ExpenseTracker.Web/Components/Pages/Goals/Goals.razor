@@ -1,12 +1,14 @@
 @page "/metas"
 @using ExpenseTracker.Core.Application.DTOs.Goals
-@using ExpenseTracker.Core.Application.DTOs.Settings
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.Helpers
 @using ExpenseTracker.Core.Application.Interfaces
 @using ExpenseTracker.Core.Application.Services
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject GoalService GoalService
-@inject CategoryService CategoryService
+@inject AccountService AccountService
+@inject BudgetPlanService BudgetPlanService
 @inject CurrencyService CurrencyService
 @inject IDateProvider DateProvider
 @implements IDisposable
@@ -61,7 +63,7 @@ else
                     <div class="goal-card__title">
                         <h2>@s.Goal.Name</h2>
                         <p>
-                            @UiLabels.GoalPeriodName(s.Goal.Period) · @s.Goal.CategoryName ·
+                            @UiLabels.GoalPeriodName(s.Goal.Period) · @TrackingText(s.Goal) ·
                             @s.Goal.StartDate.ToString("d") – @s.Goal.EndDate.ToString("d")
                         </p>
                     </div>
@@ -111,12 +113,21 @@ else
                     </p>
                 }
 
+                @if (s.Goal.TrackingMode == GoalTrackingMode.AccountBalance && s.Goal.AccountIds.Count == 0)
+                {
+                    <InlineAlert Tone="InlineAlert.AlertTone.Warning">
+                        Esta meta no tiene cuentas vinculadas. Edítala para elegir una.
+                    </InlineAlert>
+                }
+
                 @if (s.PlanBelowRequired && s.PlannedMonthly is not null)
                 {
                     <InlineAlert Tone="InlineAlert.AlertTone.Warning">
-                        Tu plan asigna <MoneyText Amount="s.PlannedMonthly.Value" Currency="baseCurrency" />/mes a @s.Goal.CategoryName;
-                        la meta necesita <MoneyText Amount="s.RequiredMonthly" Currency="baseCurrency" />/mes.
-                        <a href="/plan">Ajustar el plan</a>
+                        Tu plan reserva <MoneyText Amount="s.PlannedMonthly.Value" Currency="baseCurrency" />/mes de ahorro;
+                        la meta necesita <MoneyText Amount="s.SuggestedReserve" Currency="baseCurrency" />/mes.
+                        <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => AskReserve(s.SuggestedReserve)">
+                            Ajustar la reserva del plan a @MoneyFormatter.Format(s.SuggestedReserve, baseCurrency) desde el próximo mes
+                        </AppButton>
                     </InlineAlert>
                 }
             </article>
@@ -125,10 +136,13 @@ else
 }
 
 <GoalForm Visible="showForm" Title="@(editingId is null ? "Nueva meta" : "Editar meta")" Model="input"
-          Categories="categories" Currency="baseCurrency" Error="@formError" OnSave="SaveAsync" OnCancel="CloseForm" />
+          Accounts="LinkableAccounts()" Currency="baseCurrency" Error="@formError" OnSave="SaveAsync" OnCancel="CloseForm" />
 
 <ConfirmDialog @bind-Visible="confirmDelete" Title="Eliminar meta" Message="@deleteMessage"
                ConfirmText="Eliminar" OnConfirm="DeleteAsync" />
+
+<ConfirmDialog @bind-Visible="confirmReserve" Title="Ajustar la reserva del plan" Message="@reserveMessage"
+               ConfirmText="Ajustar" OnConfirm="AdjustReserveAsync" />
 
 @code {
     private const int ConfettiCount = 16;
@@ -140,7 +154,11 @@ else
 
     private Currency baseCurrency = Currency.DOP;
     private List<GoalStatusDto> statuses = new();
-    private List<CategoryDto> categories = new();
+    private List<AccountDto> accounts = new();
+
+    private bool confirmReserve;
+    private decimal pendingReserve;
+    private string reserveMessage = string.Empty;
 
     private bool showForm;
     private int? editingId;
@@ -191,7 +209,7 @@ else
     private async Task LoadAsync()
     {
         baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
-        categories = await CategoryService.ListAsync(includeInactive: false);
+        accounts = await AccountService.ListAsync();
         statuses = await GoalService.GetGoalsStatusAsync();
     }
 
@@ -247,9 +265,12 @@ else
             Year = today.Year,
             StartDate = today,
             EndDate = new DateOnly(today.Year, 12, 31),
-            CategoryId = 0,
             Icon = Icons.EmptyGoals
         };
+
+        // With savings accounts the goal measures money that exists; they all start linked.
+        input.AccountIds = accounts.Where(a => a.IsActive && a.Purpose == AccountPurpose.Savings).Select(a => a.Id).ToList();
+        input.TrackingMode = input.AccountIds.Count > 0 ? GoalTrackingMode.AccountBalance : GoalTrackingMode.MonthlySavings;
         showForm = true;
     }
 
@@ -269,7 +290,8 @@ else
                 Year = goal.StartDate.Year,
                 StartDate = goal.StartDate,
                 EndDate = goal.EndDate,
-                CategoryId = goal.CategoryId ?? 0,
+                TrackingMode = goal.TrackingMode,
+                AccountIds = goal.AccountIds.ToList(),
                 Icon = goal.Icon
             };
             showForm = true;
@@ -311,7 +333,7 @@ else
     {
         ClearMessages();
         pendingDelete = goal;
-        deleteMessage = $"¿Eliminar la meta \"{goal.Name}\"? Tus gastos no se tocan; solo se deja de seguir esta meta.";
+        deleteMessage = $"¿Eliminar la meta \"{goal.Name}\"? Tus cuentas y gastos no se tocan; solo se deja de seguir esta meta.";
         confirmDelete = true;
     }
 
@@ -328,6 +350,31 @@ else
             await LoadAsync();
         });
     }
+
+    // ---------- Linked accounts and plan ----------
+
+    private List<AccountDto> LinkableAccounts()
+        => accounts.Where(a => input.AccountIds.Contains(a.Id) || a.IsActive && a.Purpose == AccountPurpose.Savings).ToList();
+
+    private static string TrackingText(GoalDto goal)
+        => goal.TrackingMode == GoalTrackingMode.AccountBalance && goal.AccountNames.Count > 0
+            ? string.Join(", ", goal.AccountNames)
+            : UiLabels.GoalTrackingName(goal.TrackingMode);
+
+    private void AskReserve(decimal amount)
+    {
+        ClearMessages();
+        pendingReserve = amount;
+        reserveMessage = $"Desde el próximo mes tu plan reservará {MoneyFormatter.Format(amount, baseCurrency)} de ahorro al mes. El mes actual y los pasados no cambian.";
+        confirmReserve = true;
+    }
+
+    private Task AdjustReserveAsync() => RunAsync(async () =>
+    {
+        await BudgetPlanService.SetReserveFromNextMonthAsync(pendingReserve);
+        message = "Reserva del plan ajustada desde el próximo mes.";
+        await LoadAsync();
+    });
 
     private async Task RunAsync(Func<Task> action)
     {

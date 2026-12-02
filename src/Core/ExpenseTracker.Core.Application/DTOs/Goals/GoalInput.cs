@@ -30,10 +30,11 @@ public class GoalInput
     [Display(Name = "Fecha de fin")]
     public DateOnly EndDate { get; set; }
 
-    /// <summary>Category whose spending counts toward the goal (normally the savings category).</summary>
-    [Range(1, int.MaxValue, ErrorMessage = "Seleccione la categoría vinculada.")]
-    [Display(Name = "Categoría")]
-    public int CategoryId { get; set; }
+    [Display(Name = "Cómo se mide")]
+    public GoalTrackingMode TrackingMode { get; set; } = GoalTrackingMode.MonthlySavings;
+
+    /// <summary>Savings accounts whose growth counts, when measured by balance.</summary>
+    public List<int> AccountIds { get; set; } = new();
 
     /// <summary>Bootstrap Icons name, picked from a curated list in the form. Optional.</summary>
     [StringLength(50, ErrorMessage = "El ícono no es válido.")]

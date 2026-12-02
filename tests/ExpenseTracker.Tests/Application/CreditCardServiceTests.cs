@@ -46,7 +46,7 @@ public class CreditCardServiceTests
         _service = new CreditCardService(_cards, _balances, _payments, _expenses, _accounts, _categories, _currency, _dates);
         _expenseService = new ExpenseService(_expenses, _categories, _accounts, _cards, _balances, recurring, _currency, ledger, _dates);
         _accountService = new AccountService(_accounts, _transfers, _adjustments, _incomes, _expenses, _payments, _balances, _cards, new FakeDebtRepository(), _currency, _dates);
-        _categoryService = new CategoryService(_categories, _expenses, new FakeRepository<RecurringExpense>(), new FakeRepository<BudgetAllocation>(), new FakeRepository<Goal>());
+        _categoryService = new CategoryService(_categories, _expenses, new FakeRepository<RecurringExpense>(), new FakeRepository<BudgetAllocation>());
     }
 
     private static DateOnly D(int month, int day, int year = 2026) => new(year, month, day);

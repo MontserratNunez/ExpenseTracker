@@ -106,8 +106,8 @@ public class IncomesGoalsForecastTests
         await tab.RegisterAsync();
         var page = tab.Page;
 
-        // 2,000 already saved against a goal of 1,000: it is reached from the start.
-        await AddExpenseAsync(tab, "Depósito", "2000", "Otros");
+        // 2,000 saved this month against a goal of 1,000: it is reached from the start.
+        await AddIncomeSourceAsync(tab, "Sueldo", "2000");
 
         await tab.GotoAsync("/metas");
         var form = Dialog(page, "Nueva meta");
@@ -115,7 +115,6 @@ public class IncomesGoalsForecastTests
         await Field(form, "Nombre").FillAsync("Vacaciones");
         await Field(form, "Monto objetivo").FillAsync("1000");
         await Field(form, "Monto objetivo").PressAsync("Tab");
-        await Field(form, "Categoría vinculada").SelectOptionAsync(new SelectOptionValue { Label = "Otros" });
 
         // The icon picker is a keyboard-friendly radio group: arrows move and select.
         var picker = form.GetByRole(AriaRole.Radiogroup);
@@ -165,7 +164,6 @@ public class IncomesGoalsForecastTests
         await Field(form, "Nombre").FillAsync("Ahorro de 200,000 anualmente");
         await Field(form, "Monto objetivo").FillAsync("200000");
         await Field(form, "Monto objetivo").PressAsync("Tab");
-        await Field(form, "Categoría vinculada").SelectOptionAsync(new SelectOptionValue { Label = "Otros" });
         await form.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Guardar" }).ClickAsync();
 
         var card = page.Locator("article.goal-card");
@@ -181,6 +179,73 @@ public class IncomesGoalsForecastTests
         await page.GetByRole(AriaRole.Menuitem, new PageGetByRoleOptions { Name = "Editar" }).ClickAsync();
         await Expect(Dialog(page, "Editar meta")).ToBeVisibleAsync();
         await Expect(Dialog(page, "Editar meta").GetByRole(AriaRole.Radio, new LocatorGetByRoleOptions { Name = "piggy-bank" })).ToBeCheckedAsync();
+        Assert.Empty(tab.ConsoleErrors);
+    }
+
+    [E2EFact]
+    public async Task Goals_MeasureTheSavingsAccounts_AndOfferToRaiseThePlanReserve()
+    {
+        await using var tab = await Tab.OpenAsync(_app, width: 1280, height: 900);
+        await tab.RegisterAsync();
+        var page = tab.Page;
+
+        await tab.GotoAsync("/cuentas");
+        var account = Dialog(page, "Nueva cuenta");
+        await Tab.ClickUntilAsync(page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Nueva cuenta" }).First, account);
+        await Field(account, "Nombre").FillAsync("Alcancía");
+        await Field(account, "Tipo").SelectOptionAsync("Cash");
+        await Field(account, "Para qué es").SelectOptionAsync("Savings");
+        await Field(account, "Saldo inicial").FillAsync("1000");
+        await account.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Guardar" }).ClickAsync();
+        await Expect(account).ToBeHiddenAsync();
+
+        var editor = await tab.OpenPlanEditorAsync();
+        await editor.GetByLabel("Valor del ahorro").FillAsync("100");
+        await editor.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Guardar plan" }).ClickAsync();
+        await Expect(editor).ToBeHiddenAsync();
+
+        // With a savings account the goal measures its balance, already linked.
+        await tab.GotoAsync("/metas");
+        var form = Dialog(page, "Nueva meta");
+        await Tab.ClickUntilAsync(page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Nueva meta" }).First, form);
+        await Expect(Field(form, "Cómo se mide")).ToHaveValueAsync("AccountBalance");
+        await Expect(form.GetByRole(AriaRole.Switch, new LocatorGetByRoleOptions { Name = "Alcancía (DOP)" })).ToBeCheckedAsync();
+        await Field(form, "Nombre").FillAsync("Fondo de emergencia");
+        await Field(form, "Monto objetivo").FillAsync("200000");
+        await Field(form, "Monto objetivo").PressAsync("Tab");
+        await Field(form, "Periodo").SelectOptionAsync("Custom");
+        await Field(form, "Fin").FillAsync(DateTime.Today.AddYears(1).ToString("yyyy-MM-dd"));
+        await Field(form, "Fin").PressAsync("Tab");
+        await tab.ShotAsync("metas-cuentas-vinculadas", form);
+        await form.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Guardar" }).ClickAsync();
+        await Expect(form).ToBeHiddenAsync();
+
+        // The opening balance was already there: it is not progress.
+        var card = page.Locator("article.goal-card");
+        await Expect(card).ToContainTextAsync("RD$ 0.00 de RD$ 200,000.00");
+        await Expect(card).ToContainTextAsync("Alcancía");
+
+        // Money put aside is.
+        await tab.GotoAsync("/cuentas");
+        await page.GetByRole(AriaRole.Link, new PageGetByRoleOptions { Name = "Alcancía", Exact = true }).ClickAsync();
+        var deposit = Dialog(page, "Depositar");
+        await Tab.ClickUntilAsync(page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Depositar" }).First, deposit);
+        await Field(deposit, "Desde la cuenta").SelectOptionAsync(new SelectOptionValue { Label = "Efectivo (DOP)" });
+        await Field(deposit, "Monto (DOP)").FillAsync("2000");
+        await deposit.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Guardar" }).ClickAsync();
+        await Expect(deposit).ToBeHiddenAsync();
+
+        await tab.GotoAsync("/metas");
+        await Expect(card).ToContainTextAsync("RD$ 2,000.00 de RD$ 200,000.00");
+        await Expect(card).ToContainTextAsync("Tu plan reserva");
+        await tab.ShotAsync("metas-reserva-del-plan", fullPage: true);
+
+        var adjust = card.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { NameRegex = new Regex("^Ajustar la reserva del plan a") });
+        var question = Dialog(page, "Ajustar la reserva del plan");
+        await Tab.ClickUntilAsync(adjust, question);
+        await question.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Ajustar", Exact = true }).ClickAsync();
+        await Expect(question).ToBeHiddenAsync();
+        await Expect(card).Not.ToContainTextAsync("Tu plan reserva");
         Assert.Empty(tab.ConsoleErrors);
     }
 

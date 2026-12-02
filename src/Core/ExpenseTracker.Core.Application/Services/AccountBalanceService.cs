@@ -41,6 +41,13 @@ public class AccountBalanceService
     /// <summary>Balance of every account on a date (today by default), keyed by account id.</summary>
     public async Task<Dictionary<int, decimal>> GetBalancesAsync(DateOnly? date = null)
     {
+        var day = date ?? _dateProvider.Today;
+        return (await GetBalancesByDateAsync(new[] { day }))[day];
+    }
+
+    /// <summary>Balances on several dates, loading the movements only once.</summary>
+    public async Task<Dictionary<DateOnly, Dictionary<int, decimal>>> GetBalancesByDateAsync(IEnumerable<DateOnly> dates)
+    {
         var accounts = await _accounts.ListAsync();
         var transfers = await _transfers.ListAsync();
         var adjustments = await _adjustments.ListAsync();
@@ -48,7 +55,9 @@ public class AccountBalanceService
         var expenses = await _expenses.ListAsync(e => e.AccountId != null);
         var payments = await _cardPayments.ListAsync();
         var debtPayments = await _debts.GetPaymentsAsync();
-        return Calculate(accounts, transfers, adjustments, incomes, expenses, payments, debtPayments, date ?? _dateProvider.Today);
+        return dates.Distinct().ToDictionary(
+            date => date,
+            date => Calculate(accounts, transfers, adjustments, incomes, expenses, payments, debtPayments, date));
     }
 
     public async Task<decimal> GetBalanceAsync(int accountId, DateOnly? date = null)

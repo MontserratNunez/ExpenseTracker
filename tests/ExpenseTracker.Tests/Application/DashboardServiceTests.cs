@@ -61,7 +61,8 @@ public class DashboardServiceTests
         _expenseService = new ExpenseService(_expenses, _categories, _accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), _recurring, _currency, ledger, _dates);
         _debtService = new DebtService(_debts, FakeAccounts.WithCash(), _currency, _dates);
         _budget = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
-        _goalService = new GoalService(_goals, _categories, _expenses, _budget, _dates);
+        var balances = new AccountBalanceService(_accounts, new FakeRepository<Transfer>(), new FakeRepository<AccountAdjustment>(), _incomes, _expenses, new FakeRepository<CreditCardPayment>(), _debts, _dates);
+        _goalService = new GoalService(_goals, new FakeRepository<GoalAccount>(), _accounts, _incomes, _expenses, _debts, ledger, _income, balances, _budget, _currency, _dates);
         var forecast = new ForecastService(_expenses, _recurring, _debts, _categories, _currency, _budget, _income, _dates);
         _service = new DashboardService(_income, ledger, _budget, _goalService, forecast, _dates);
     }
@@ -239,9 +240,9 @@ public class DashboardServiceTests
     {
         await _goalService.CreateAsync(new GoalInput
         {
-            Name = "Ahorro anual", TargetAmount = 200_000m, Period = GoalPeriod.Annual, Year = 2026, CategoryId = Savings
+            Name = "Ahorro anual", TargetAmount = 200_000m, Period = GoalPeriod.Annual, Year = 2026
         });
-        await SpendAsync("Aporte", 45_000m, new DateOnly(2026, 3, 1), Savings);
+        await _incomes.AddAsync(new Income { AccountId = FakeAccounts.CashId, Amount = 45_000m, AmountInBase = 45_000m, Date = new DateOnly(2026, 3, 1) });
 
         var goal = Assert.Single((await _service.GetAsync()).Goals);
 

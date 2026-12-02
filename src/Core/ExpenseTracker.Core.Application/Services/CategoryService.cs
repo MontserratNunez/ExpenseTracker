@@ -10,20 +10,17 @@ public class CategoryService
     private readonly IRepository<Expense> _expenses;
     private readonly IRepository<RecurringExpense> _recurring;
     private readonly IRepository<BudgetAllocation> _allocations;
-    private readonly IRepository<Goal> _goals;
 
     public CategoryService(
         IRepository<Category> categories,
         IRepository<Expense> expenses,
         IRepository<RecurringExpense> recurring,
-        IRepository<BudgetAllocation> allocations,
-        IRepository<Goal> goals)
+        IRepository<BudgetAllocation> allocations)
     {
         _categories = categories;
         _expenses = expenses;
         _recurring = recurring;
         _allocations = allocations;
-        _goals = goals;
     }
 
     public async Task<List<CategoryDto>> ListAsync(bool includeInactive = true)
@@ -72,7 +69,7 @@ public class CategoryService
     }
 
     /// <summary>
-    /// Deletes a category that has no movements. If it is in use (expenses, plan or goals)
+    /// Deletes a category that has no movements. If it is in use (expenses or plan)
     /// it is deactivated instead. Returns true when deleted, false when only deactivated.
     /// </summary>
     public async Task<bool> DeleteAsync(int id)
@@ -102,9 +99,7 @@ public class CategoryService
             return true;
         if ((await _recurring.ListAsync(r => r.CategoryId == categoryId)).Count > 0)
             return true;
-        if ((await _allocations.ListAsync(a => a.CategoryId == categoryId)).Count > 0)
-            return true;
-        return (await _goals.ListAsync(g => g.CategoryId == categoryId)).Count > 0;
+        return (await _allocations.ListAsync(a => a.CategoryId == categoryId)).Count > 0;
     }
 
     private async Task<Category> GetOrThrowAsync(int id)

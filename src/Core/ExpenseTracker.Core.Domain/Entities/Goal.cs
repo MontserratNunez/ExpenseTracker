@@ -10,8 +10,7 @@ public class Goal : UserOwnedEntity
     public GoalPeriod Period { get; set; }
     public DateOnly StartDate { get; set; }
     public DateOnly EndDate { get; set; }
-    public int? CategoryId { get; set; }
-    public Category? Category { get; set; }
+    public GoalTrackingMode TrackingMode { get; set; } = GoalTrackingMode.MonthlySavings;
 
     /// <summary>Bootstrap Icons name chosen by the user from the curated list. Null shows a default icon.</summary>
     public string? Icon { get; set; }

@@ -79,7 +79,6 @@ public class AccessibilityTests
         await Field(goal, "Nombre").FillAsync("Ahorro de 200,000 anualmente");
         await Field(goal, "Monto objetivo").FillAsync("200000");
         await Field(goal, "Monto objetivo").PressAsync("Tab");
-        await Field(goal, "Categoría vinculada").SelectOptionAsync(new SelectOptionValue { Label = "Otros" });
         await goal.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Guardar" }).ClickAsync();
         await Expect(goal).ToBeHiddenAsync();
     }

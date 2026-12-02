@@ -1,5 +1,5 @@
 @using ExpenseTracker.Core.Application.DTOs.Goals
-@using ExpenseTracker.Core.Application.DTOs.Settings
+@using ExpenseTracker.Core.Application.DTOs.Accounts
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 
@@ -37,14 +37,36 @@
 
             <IconPicker Label="Ícono" @bind-Value="Model.Icon" />
 
-            <AppSelect TValue="int" Label="Categoría vinculada" @bind-Value="Model.CategoryId"
-                       Hint="El progreso es lo que gastas (aportas) en esta categoría durante el periodo.">
-                <option value="0">Seleccione...</option>
-                @foreach (var category in Categories)
+            <AppSelect TValue="GoalTrackingMode" Label="Cómo se mide" @bind-Value="Model.TrackingMode"
+                       Hint="@(Model.TrackingMode == GoalTrackingMode.AccountBalance
+                           ? "Lo que crece el saldo de las cuentas elegidas durante el periodo. Recomendado: es dinero que existe."
+                           : "Ingresos menos gastos de cada mes del periodo. Un mes con déficit resta.")">
+                @foreach (var mode in Enum.GetValues<GoalTrackingMode>())
                 {
-                    <option value="@category.Id">@category.Name</option>
+                    <option value="@mode">@UiLabels.GoalTrackingName(mode)</option>
                 }
             </AppSelect>
+
+            @if (Model.TrackingMode == GoalTrackingMode.AccountBalance)
+            {
+                <fieldset class="goal-accounts">
+                    <legend>Cuentas vinculadas</legend>
+                    @if (Accounts.Count == 0)
+                    {
+                        <p class="text-muted">No tienes cuentas de ahorro. <a href="/cuentas">Crea una</a> o mide la meta con el ahorro de cada mes.</p>
+                    }
+                    @foreach (var account in Accounts)
+                    {
+                        var id = account.Id;
+                        <label class="toggle" @key="id">
+                            <input type="checkbox" class="toggle__input" role="switch" checked="@Model.AccountIds.Contains(id)"
+                                   @onchange="e => ToggleAccount(id, e.Value is true)" />
+                            <span class="toggle__track" aria-hidden="true"></span>
+                            <span class="toggle__label">@account.Name (@account.Currency)</span>
+                        </label>
+                    }
+                </fieldset>
+            }
         </OverlayBody>
         <OverlayFooter>
             <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => OnCancel.InvokeAsync()">Cancelar</AppButton>
@@ -63,8 +85,9 @@
     [Parameter, EditorRequired]
     public GoalInput Model { get; set; } = new();
 
+    /// <summary>Accounts that can be linked: the savings ones and those already linked.</summary>
     [Parameter]
-    public List<CategoryDto> Categories { get; set; } = new();
+    public List<AccountDto> Accounts { get; set; } = new();
 
     /// <summary>Currency of the target amount: the base currency.</summary>
     [Parameter]
@@ -78,4 +101,11 @@
 
     [Parameter]
     public EventCallback OnCancel { get; set; }
+
+    private void ToggleAccount(int id, bool linked)
+    {
+        Model.AccountIds.Remove(id);
+        if (linked)
+            Model.AccountIds.Add(id);
+    }
 }

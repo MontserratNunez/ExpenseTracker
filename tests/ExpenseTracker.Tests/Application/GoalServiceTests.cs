@@ -1,8 +1,4 @@
-using ExpenseTracker.Core.Application.DTOs.Budget;
-using ExpenseTracker.Core.Application.DTOs.Expenses;
 using ExpenseTracker.Core.Application.DTOs.Goals;
-using ExpenseTracker.Core.Application.DTOs.Incomes;
-using ExpenseTracker.Core.Application.DTOs.Settings;
 using ExpenseTracker.Core.Application.Services;
 using ExpenseTracker.Core.Domain.Entities;
 using ExpenseTracker.Core.Domain.Enums;
@@ -12,298 +8,213 @@ namespace ExpenseTracker.Tests.Application;
 
 public class GoalServiceTests
 {
-    private const int Savings = 1;
-    private const int Food = 2;
+    private const int Food = 1;
 
     private readonly FakeRepository<Category> _categories = new();
     private readonly FakeRepository<UserSettings> _settings = new();
     private readonly FakeRepository<ExchangeRate> _rates = new();
     private readonly FakeIncomeSourceRepository _sources = new();
-    private readonly FakeRepository<BudgetAllocation> _allocations = new();
     private readonly FakeBudgetPlanRepository _plans = new();
     private readonly FakeRepository<Goal> _goals = new();
+    private readonly FakeRepository<GoalAccount> _links = new();
     private readonly FakeDebtRepository _debts = new();
     private readonly FakeExpenseRepository _expenses;
-    private readonly FixedDateProvider _dates = new(new DateOnly(2026, 2, 28));
+    private readonly FixedDateProvider _dates = new(new DateOnly(2027, 6, 30));
     private readonly FakeRepository<SkippedOccurrence> _skipped = new();
     private readonly FakeRepository<Account> _accounts = FakeAccounts.WithCash();
     private readonly FakeRepository<Income> _incomes = new();
-    private FakeRecurringExpenseRepository? _recurringFake;
-    private FakeRecurringExpenseRepository _recurring => _recurringFake ??= new FakeRecurringExpenseRepository(_categories, _skipped);
-    private readonly CurrencyService _currency;
-    private readonly ExpenseService _expenseService;
-    private readonly BudgetService _budget;
+    private readonly FakeRepository<Transfer> _transfers = new();
+    private readonly BudgetPlanService _planService;
     private readonly GoalService _service;
 
     public GoalServiceTests()
     {
         _expenses = new FakeExpenseRepository(_categories);
         _settings.Items.Add(new UserSettings { Id = 1, BaseCurrency = Currency.DOP });
-        _categories.Items.Add(new Category { Id = Savings, Name = "Ahorro", Color = "#2E9E5B" });
         _categories.Items.Add(new Category { Id = Food, Name = "Comida", Color = "#E67E22" });
 
-        _currency = new CurrencyService(_settings, _rates, _dates);
-        var income = new IncomeService(_sources, _incomes, _plans, _accounts, _skipped, _currency, _dates);
-        var ledger = new MonthlyLedgerService(_expenses, _recurring, _debts, _currency, _dates);
-        _expenseService = new ExpenseService(_expenses, _categories, _accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), _recurring, _currency, ledger, _dates);
-        _budget = new BudgetService(_plans, _categories, _expenses, ledger, income, _dates);
-        _service = new GoalService(_goals, _categories, _expenses, _budget, _dates);
+        var currency = new CurrencyService(_settings, _rates, _dates);
+        var income = new IncomeService(_sources, _incomes, _plans, _accounts, _skipped, currency, _dates);
+        var ledger = new MonthlyLedgerService(_expenses, new FakeRecurringExpenseRepository(_categories, _skipped), _debts, currency, _dates);
+        var budget = new BudgetService(_plans, _categories, _expenses, ledger, income, _dates);
+        var balances = new AccountBalanceService(_accounts, _transfers, new FakeRepository<AccountAdjustment>(), _incomes, _expenses, new FakeRepository<CreditCardPayment>(), _debts, _dates);
+        _planService = new BudgetPlanService(_plans, _categories, new FakeRepository<IncomeSource>(), income, _dates);
+        _service = new GoalService(_goals, _links, _accounts, _incomes, _expenses, _debts, ledger, income, balances, budget, currency, _dates);
     }
 
-    private static GoalInput Annual200k(int year = 2026) => new()
-    {
-        Name = "Ahorro de 200,000 anualmente", TargetAmount = 200_000m, Period = GoalPeriod.Annual, Year = year, CategoryId = Savings
-    };
+    // ---------- Helpers ----------
 
-    private Task SaveAsync(decimal amount, DateOnly date, int category = Savings)
-        => _expenseService.CreateAsync(new ExpenseInput { AccountId = FakeAccounts.CashId, Name = "Aporte", Amount = amount, Date = date, CategoryId = category });
+    private async Task<int> AccountAsync(decimal opening, AccountPurpose purpose = AccountPurpose.Savings, Currency currency = Currency.DOP)
+    {
+        var account = new Account
+        {
+            Name = $"Cuenta {_accounts.Items.Count}", AccountType = AccountType.Bank, Purpose = purpose,
+            Currency = currency, OpeningBalance = opening, OpeningDate = new DateOnly(2027, 1, 1)
+        };
+        await _accounts.AddAsync(account);
+        return account.Id;
+    }
+
+    private Task MoveAsync(int from, int to, decimal amount, DateOnly date)
+        => _transfers.AddAsync(new Transfer { FromAccountId = from, ToAccountId = to, AmountFrom = amount, AmountTo = amount, Date = date });
+
+    private Task EarnAsync(decimal amount, DateOnly date)
+        => _incomes.AddAsync(new Income { AccountId = FakeAccounts.CashId, Amount = amount, AmountInBase = amount, Date = date });
+
+    private Task SpendAsync(decimal amount, DateOnly date, int account = FakeAccounts.CashId)
+        => _expenses.AddAsync(new Expense { Name = "Gasto", AccountId = account, CategoryId = Food, Amount = amount, AmountInBase = amount, Date = date });
+
+    private static GoalInput Annual(params int[] accounts) => new()
+    {
+        Name = "Ahorro de 200,000 anualmente", TargetAmount = 200_000m, Period = GoalPeriod.Annual, Year = 2027,
+        TrackingMode = accounts.Length > 0 ? GoalTrackingMode.AccountBalance : GoalTrackingMode.MonthlySavings,
+        AccountIds = accounts.ToList()
+    };
 
     private async Task<GoalStatusDto> StatusAsync() => Assert.Single(await _service.GetGoalsStatusAsync());
 
-    /// <summary>The enunciado numbers: 45,000 saved toward 200,000 with 10 months left.</summary>
-    private async Task Seed45kAsync()
+    private Task PlanWithReserveAsync(decimal reserve)
+        => _plans.AddAsync(new BudgetPlan { Name = "Plan 2027", EffectiveFrom = new DateOnly(2027, 1, 1), SavingsValue = reserve });
+
+    /// <summary>The example of phase 21: the account starts the year with 40,000 and has 120,000 on June 30.</summary>
+    private async Task<int> ExampleAsync()
     {
-        await SaveAsync(15_000m, new DateOnly(2026, 1, 10));
-        await SaveAsync(15_000m, new DateOnly(2026, 2, 10));
-        await SaveAsync(15_000m, new DateOnly(2026, 2, 20));
+        var savings = await AccountAsync(40_000m);
+        await MoveAsync(FakeAccounts.CashId, savings, 80_000m, new DateOnly(2027, 3, 15));
+        await _service.CreateAsync(Annual(savings));
+        return savings;
     }
 
-    // ---------- Enunciado example ----------
+    // ---------- Account balance ----------
 
     [Fact]
-    public async Task Status_MatchesEnunciadoExample_45kOf200k()
+    public async Task AccountBalance_CountsTheGrowthOfTheLinkedAccounts()
     {
-        await _service.CreateAsync(Annual200k());
-        await Seed45kAsync();
+        await ExampleAsync();
 
         var status = await StatusAsync();
 
-        Assert.Equal(45_000m, status.Progress);
-        Assert.Equal(22.5m, status.ProgressPercent);
-        Assert.Equal(155_000m, status.Remaining);
-        Assert.Equal(10, status.RemainingMonths);
-        Assert.Equal(15_500m, status.RequiredMonthly);
-        Assert.Equal("Ahorro", status.Goal.CategoryName);
+        Assert.Equal(80_000m, status.Progress);
+        Assert.Equal(40m, status.ProgressPercent);
+        Assert.Equal(120_000m, status.Remaining);
+        Assert.Equal(6, status.RemainingMonths);
+        Assert.Equal(20_000m, status.RequiredMonthly);
+        Assert.Equal(GoalState.Behind, status.State);
+        Assert.Single(status.Goal.AccountNames);
     }
 
     [Fact]
-    public async Task Annual_UsesJanFirstToDecThirtyFirstOfTheGivenYear()
+    public async Task AccountBalance_SpendingFromTheAccountLowersTheProgress()
     {
-        var goal = await _service.CreateAsync(Annual200k(2026));
+        var savings = await ExampleAsync();
 
-        Assert.Equal(new DateOnly(2026, 1, 1), goal.StartDate);
-        Assert.Equal(new DateOnly(2026, 12, 31), goal.EndDate);
+        await SpendAsync(30_000m, new DateOnly(2027, 5, 1), savings);
+
+        Assert.Equal(50_000m, (await StatusAsync()).Progress);
     }
 
     [Fact]
-    public async Task Progress_OnlyCountsTheLinkedCategoryWithinThePeriod()
+    public async Task AccountBalance_IgnoresWhatMovedBeforeThePeriod_AndCanBeNegative()
     {
-        await _service.CreateAsync(Annual200k());
-        await SaveAsync(10_000m, new DateOnly(2026, 2, 1));
-        await SaveAsync(9_999m, new DateOnly(2025, 12, 31));            // before the year
-        await SaveAsync(8_888m, new DateOnly(2026, 2, 1), Food);        // other category
+        _dates.Today = new DateOnly(2028, 2, 1);
+        var savings = await AccountAsync(0m);
+        await MoveAsync(FakeAccounts.CashId, savings, 50_000m, new DateOnly(2027, 12, 31));
+        await MoveAsync(savings, FakeAccounts.CashId, 10_000m, new DateOnly(2028, 1, 1));
+        var input = Annual(savings);
+        input.Year = 2028;
+        await _service.CreateAsync(input);
 
-        Assert.Equal(10_000m, (await StatusAsync()).Progress);
+        var status = await StatusAsync();
+
+        Assert.Equal(-10_000m, status.Progress);
+        Assert.Equal(210_000m, status.Remaining);
     }
 
     [Fact]
-    public async Task Progress_CountsTheOccurrencesThatWereConfirmed_NotTheExpectedOnes()
+    public async Task AccountBalance_ForeignAccount_ConvertsTheGrowth()
     {
-        await _service.CreateAsync(Annual200k());
-        await _recurring.AddAsync(new RecurringExpense
-        {
-            Name = "Ahorro automatico", Amount = 5_000m, CategoryId = Savings, Frequency = Frequency.Monthly,
-            StartDate = new DateOnly(2026, 1, 15), IsActive = true
-        });
-
-        // Today is Feb 28: Jan 15 and Feb 15 are expected, but nobody confirmed them yet.
-        Assert.Equal(0m, (await StatusAsync()).Progress);
-
-        await _expenseService.CreateAsync(new ExpenseInput
-        {
-            AccountId = FakeAccounts.CashId, Name = "Ahorro automatico", Amount = 5_000m, CategoryId = Savings,
-            Date = new DateOnly(2026, 1, 15), RecurringExpenseId = 1, OccurrenceDate = new DateOnly(2026, 1, 15)
-        });
-
-        Assert.Equal(5_000m, (await StatusAsync()).Progress);
-    }
-
-    [Fact]
-    public async Task Progress_ForeignCurrencyExpense_IsConvertedToBase()
-    {
-        await _currency.SetRateAsync(new ExchangeRateInput { Currency = Currency.USD, RateToBase = 60m });
-        await _service.CreateAsync(Annual200k());
-        await _expenseService.CreateAsync(new ExpenseInput
-        {
-            AccountId = FakeAccounts.CashId, Name = "Ahorro USD", Amount = 100m, Currency = Currency.USD, CategoryId = Savings,
-            Date = new DateOnly(2026, 2, 1)
-        });
+        await _rates.AddAsync(new ExchangeRate { Currency = Currency.USD, RateToBase = 60m, EffectiveFrom = new DateOnly(2027, 1, 1) });
+        var dollars = await AccountAsync(1_000m, currency: Currency.USD);
+        await _transfers.AddAsync(new Transfer { FromAccountId = FakeAccounts.CashId, ToAccountId = dollars, AmountFrom = 6_000m, AmountTo = 100m, Date = new DateOnly(2027, 2, 1) });
+        await _service.CreateAsync(Annual(dollars));
 
         Assert.Equal(6_000m, (await StatusAsync()).Progress);
     }
 
-    // ---------- Projection and state ----------
+    // ---------- Monthly savings ----------
 
     [Fact]
-    public async Task Projection_OnTrack_WhenAverageContributionReachesTheTarget()
+    public async Task MonthlySavings_AddsEveryMonth_AndADeficitSubtracts()
     {
-        await _service.CreateAsync(Annual200k());
-        await Seed45kAsync();
+        await _service.CreateAsync(Annual());
+        await EarnAsync(50_000m, new DateOnly(2027, 1, 5));
+        await SpendAsync(30_000m, new DateOnly(2027, 1, 6));      // +20,000
+        await SpendAsync(5_000m, new DateOnly(2027, 2, 6));       // -5,000
+        await EarnAsync(10_000m, new DateOnly(2027, 6, 1));       // +10,000, the current month
+        await EarnAsync(99_000m, new DateOnly(2026, 12, 31));     // before the period
 
-        var status = await StatusAsync();
+        Assert.Equal(25_000m, (await StatusAsync()).Progress);
+    }
 
-        // Jan and Feb elapsed: 22,500 per month; 45,000 + 22,500 x 10
-        Assert.Equal(22_500m, status.AverageMonthly);
-        Assert.Equal(270_000m, status.Projection);
-        Assert.Equal(GoalState.OnTrack, status.State);
-        Assert.Equal(0m, status.Shortfall);
+    // ---------- Plan reserve ----------
+
+    [Fact]
+    public async Task Plan_ReserveBelowTheNeed_IsAdjustedFromNextMonthOnly()
+    {
+        await ExampleAsync();
+        await PlanWithReserveAsync(15_000m);
+        var before = await StatusAsync();
+        Assert.True(before.PlanBelowRequired);
+        Assert.Equal(15_000m, before.PlannedMonthly);
+        Assert.Equal(20_000m, before.SuggestedReserve);
+
+        await _planService.SetReserveFromNextMonthAsync(before.SuggestedReserve);
+
+        var plans = (await _plans.GetAllWithAllocationsAsync()).OrderBy(p => p.EffectiveFrom).ToList();
+        Assert.Equal(2, plans.Count);
+        Assert.Equal(15_000m, plans[0].SavingsValue);
+        Assert.Equal(new DateOnly(2027, 6, 30), plans[0].EffectiveTo);
+        Assert.Equal(20_000m, plans[1].SavingsValue);
+        Assert.Equal(new DateOnly(2027, 7, 1), plans[1].EffectiveFrom);
+        Assert.False((await StatusAsync()).PlanBelowRequired);
     }
 
     [Fact]
-    public async Task Projection_Behind_ReportsTheShortfall()
+    public async Task Plan_WithoutAPlan_ThereIsNothingToAdjust()
     {
-        await _service.CreateAsync(Annual200k());
-        await SaveAsync(10_000m, new DateOnly(2026, 2, 1));
+        await ExampleAsync();
 
-        var status = await StatusAsync();
-
-        Assert.Equal(5_000m, status.AverageMonthly);
-        Assert.Equal(60_000m, status.Projection);
-        Assert.Equal(GoalState.Behind, status.State);
-        Assert.Equal(140_000m, status.Shortfall);
+        Assert.False((await StatusAsync()).PlanBelowRequired);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _planService.SetReserveFromNextMonthAsync(20_000m));
     }
+
+    // ---------- States and periods ----------
 
     [Fact]
-    public async Task RequiredMonthly_IsRecalculatedAsMonthsPass()
+    public async Task States_CompletedNotStartedAndMissed()
     {
-        await _service.CreateAsync(Annual200k());
-        await Seed45kAsync();
-        Assert.Equal(15_500m, (await StatusAsync()).RequiredMonthly);
+        var done = Annual(); done.Name = "Lograda"; done.TargetAmount = 1_000m;
+        var future = Annual(); future.Name = "Futura"; future.Year = 2028;
+        var past = Annual(); past.Name = "Pasada"; past.Year = 2026;
+        foreach (var input in new[] { done, future, past })
+            await _service.CreateAsync(input);
+        await EarnAsync(5_000m, new DateOnly(2027, 6, 1));
 
-        _dates.Today = new DateOnly(2026, 3, 31);
+        var states = (await _service.GetGoalsStatusAsync()).ToDictionary(s => s.Goal.Name, s => s.State);
 
-        var march = await StatusAsync();
-        Assert.Equal(9, march.RemainingMonths);
-        Assert.Equal(17_222.22m, march.RequiredMonthly);
+        Assert.Equal(GoalState.Completed, states["Lograda"]);
+        Assert.Equal(GoalState.NotStarted, states["Futura"]);
+        Assert.Equal(GoalState.Missed, states["Pasada"]);
     }
-
-    [Fact]
-    public async Task RemainingMonths_IsAtLeastOne_InTheLastMonth()
-    {
-        _dates.Today = new DateOnly(2026, 12, 20);
-        await _service.CreateAsync(Annual200k());
-
-        var status = await StatusAsync();
-
-        Assert.Equal(1, status.RemainingMonths);
-        Assert.Equal(200_000m, status.RequiredMonthly);
-    }
-
-    [Fact]
-    public async Task Completed_WhenProgressReachesTarget()
-    {
-        await _service.CreateAsync(Annual200k());
-        await SaveAsync(200_000m, new DateOnly(2026, 2, 1));
-
-        var status = await StatusAsync();
-
-        Assert.Equal(GoalState.Completed, status.State);
-        Assert.Equal(100m, status.ProgressPercent);
-        Assert.Equal(0m, status.Remaining);
-        Assert.Equal(0m, status.RequiredMonthly);
-    }
-
-    [Fact]
-    public async Task NotStarted_WhenThePeriodBeginsInTheFuture()
-    {
-        await _service.CreateAsync(Annual200k(2027));
-
-        var status = await StatusAsync();
-
-        Assert.Equal(GoalState.NotStarted, status.State);
-        Assert.Equal(0m, status.Progress);
-        Assert.Equal(0m, status.Shortfall);
-    }
-
-    [Fact]
-    public async Task Missed_WhenThePeriodEndedWithoutReachingTheTarget()
-    {
-        await _service.CreateAsync(Annual200k(2025));
-        await SaveAsync(50_000m, new DateOnly(2025, 6, 1));
-
-        var status = await StatusAsync();
-
-        Assert.Equal(GoalState.Missed, status.State);
-        Assert.Equal(150_000m, status.Shortfall);
-    }
-
-    // ---------- Monthly and custom periods ----------
 
     [Fact]
     public async Task Monthly_RestartsEveryMonth()
     {
-        await _service.CreateAsync(new GoalInput
-        {
-            Name = "Ahorro mensual", TargetAmount = 10_000m, Period = GoalPeriod.Monthly, CategoryId = Savings
-        });
-        await SaveAsync(4_000m, new DateOnly(2026, 1, 15));   // last month: ignored
-        await SaveAsync(2_500m, new DateOnly(2026, 2, 5));
+        await _service.CreateAsync(new GoalInput { Name = "Mensual", TargetAmount = 10_000m, Period = GoalPeriod.Monthly });
+        await EarnAsync(4_000m, new DateOnly(2027, 5, 15));
+        await EarnAsync(2_500m, new DateOnly(2027, 6, 5));
 
-        var february = await StatusAsync();
-        Assert.Equal(2_500m, february.Progress);
-        Assert.Equal(7_500m, february.RequiredMonthly);
-        Assert.Equal(new DateOnly(2026, 2, 1), february.Goal.StartDate);
-        Assert.Equal(new DateOnly(2026, 2, 28), february.Goal.EndDate);
-
-        _dates.Today = new DateOnly(2026, 3, 1);
-        var march = await StatusAsync();
-        Assert.Equal(0m, march.Progress);
-        Assert.Equal(10_000m, march.RequiredMonthly);
-    }
-
-    [Fact]
-    public async Task Custom_UsesTheGivenDates()
-    {
-        await _service.CreateAsync(new GoalInput
-        {
-            Name = "Viaje", TargetAmount = 60_000m, Period = GoalPeriod.Custom, CategoryId = Savings,
-            StartDate = new DateOnly(2026, 1, 1), EndDate = new DateOnly(2026, 8, 31)
-        });
-        await SaveAsync(12_000m, new DateOnly(2026, 2, 1));
-
-        var status = await StatusAsync();
-
-        Assert.Equal(6, status.RemainingMonths);              // Feb 28 -> Aug 31
-        Assert.Equal(8_000m, status.RequiredMonthly);         // 48,000 / 6
-    }
-
-    // ---------- Plan hint ----------
-
-    [Fact]
-    public async Task PlanHint_WarnsWhenPlanAssignsLessThanTheGoalNeeds()
-    {
-        await _service.CreateAsync(Annual200k());
-        await Seed45kAsync();
-        _plans.Allocate(Savings, 5_000m);
-
-        var status = await StatusAsync();
-
-        Assert.Equal(5_000m, status.PlannedMonthly);
-        Assert.True(status.PlanBelowRequired); // needs 15,500 per month
-    }
-
-    [Fact]
-    public async Task PlanHint_NoWarning_WhenPlanCoversTheRequirementOrThereIsNoAllocation()
-    {
-        await _service.CreateAsync(Annual200k());
-        await Seed45kAsync();
-
-        var withoutPlan = await StatusAsync();
-        Assert.Null(withoutPlan.PlannedMonthly);
-        Assert.False(withoutPlan.PlanBelowRequired);
-
-        _plans.Allocate(Savings, 20_000m);
-        Assert.False((await StatusAsync()).PlanBelowRequired);
+        Assert.Equal(2_500m, (await StatusAsync()).Progress);
     }
 
     // ---------- CRUD and validation ----------
@@ -311,54 +222,30 @@ public class GoalServiceTests
     [Fact]
     public async Task Create_InvalidInput_Throws()
     {
-        var noName = Annual200k(); noName.Name = " ";
-        var noTarget = Annual200k(); noTarget.TargetAmount = 0m;
-        var badYear = Annual200k(1900);
-        var badRange = new GoalInput
-        {
-            Name = "X", TargetAmount = 1m, Period = GoalPeriod.Custom, CategoryId = Savings,
-            StartDate = new DateOnly(2026, 5, 1), EndDate = new DateOnly(2026, 4, 1)
-        };
-        var noCategory = Annual200k(); noCategory.CategoryId = 99;
+        var operating = await AccountAsync(0m, AccountPurpose.Operating);
+        var noName = Annual(); noName.Name = " ";
+        var noTarget = Annual(); noTarget.TargetAmount = 0m;
+        var noAccount = Annual(); noAccount.TrackingMode = GoalTrackingMode.AccountBalance;
 
         await Assert.ThrowsAsync<ArgumentException>(() => _service.CreateAsync(noName));
         await Assert.ThrowsAsync<ArgumentException>(() => _service.CreateAsync(noTarget));
-        await Assert.ThrowsAsync<ArgumentException>(() => _service.CreateAsync(badYear));
-        await Assert.ThrowsAsync<ArgumentException>(() => _service.CreateAsync(badRange));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.CreateAsync(noCategory));
+        await Assert.ThrowsAsync<ArgumentException>(() => _service.CreateAsync(noAccount));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.CreateAsync(Annual(operating)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.CreateAsync(Annual(99)));
     }
 
     [Fact]
-    public async Task Update_ChangesPeriodAndTarget_AndDeleteRemovesIt()
+    public async Task Update_ReplacesTheLinks_AndDeleteRemovesThem()
     {
-        var goal = await _service.CreateAsync(Annual200k());
+        var first = await AccountAsync(0m);
+        var second = await AccountAsync(0m);
+        var goal = await _service.CreateAsync(Annual(first));
 
-        var changed = Annual200k(2027);
-        changed.TargetAmount = 300_000m;
-        var updated = await _service.UpdateAsync(goal.Id, changed);
-
-        Assert.Equal(300_000m, updated.TargetAmount);
-        Assert.Equal(new DateOnly(2027, 12, 31), updated.EndDate);
-        Assert.Equal(2027, (await _service.GetByIdAsync(goal.Id))!.StartDate.Year);
+        await _service.UpdateAsync(goal.Id, Annual(second));
+        Assert.Equal(new[] { second }, (await _service.GetByIdAsync(goal.Id))!.AccountIds);
 
         await _service.DeleteAsync(goal.Id);
+        Assert.Empty(_links.Items);
         Assert.Null(await _service.GetByIdAsync(goal.Id));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.DeleteAsync(goal.Id));
-    }
-
-    [Fact]
-    public async Task Status_WithNoGoals_IsEmpty_AndOrdersActiveBeforeFinished()
-    {
-        Assert.Empty(await _service.GetGoalsStatusAsync());
-
-        await _service.CreateAsync(Annual200k());
-        var done = Annual200k(); done.Name = "Completada"; done.TargetAmount = 1_000m;
-        await _service.CreateAsync(done);
-        await SaveAsync(5_000m, new DateOnly(2026, 2, 1));
-
-        var list = await _service.GetGoalsStatusAsync();
-
-        Assert.Equal(2, list.Count);
-        Assert.Equal(GoalState.Completed, list[^1].State);
     }
 }

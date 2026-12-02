@@ -34,6 +34,13 @@ public static class UiLabels
         _ => period.ToString()
     };
 
+    public static string GoalTrackingName(GoalTrackingMode mode) => mode switch
+    {
+        GoalTrackingMode.MonthlySavings => "Ahorro de cada mes",
+        GoalTrackingMode.AccountBalance => "Saldo de cuentas de ahorro",
+        _ => mode.ToString()
+    };
+
     /// <summary>Month and year such as "mar 2029".</summary>
     public static string MonthYear(DateOnly date) => $"{ShortMonthName(date.Month).ToLower(Culture)} {date.Year}";
 

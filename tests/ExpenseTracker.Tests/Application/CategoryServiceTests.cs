@@ -10,12 +10,11 @@ public class CategoryServiceTests
     private readonly FakeRepository<Category> _categories = new();
     private readonly FakeRepository<Expense> _expenses = new();
     private readonly FakeRepository<BudgetAllocation> _allocations = new();
-    private readonly FakeRepository<Goal> _goals = new();
     private readonly CategoryService _service;
 
     public CategoryServiceTests()
     {
-        _service = new CategoryService(_categories, _expenses, new FakeRepository<RecurringExpense>(), _allocations, _goals);
+        _service = new CategoryService(_categories, _expenses, new FakeRepository<RecurringExpense>(), _allocations);
     }
 
     private static CategoryInput Input(string name) => new() { Name = name, Color = "#112233" };
@@ -92,14 +91,11 @@ public class CategoryServiceTests
     }
 
     [Fact]
-    public async Task Delete_WithGoalOrAllocation_DeactivatesInstead()
+    public async Task Delete_WithAllocation_DeactivatesInstead()
     {
-        var a = await _service.CreateAsync(Input("Ahorro"));
         var b = await _service.CreateAsync(Input("Ocio"));
-        await _goals.AddAsync(new Goal { Name = "Meta", CategoryId = a.Id });
         await _allocations.AddAsync(new BudgetAllocation { CategoryId = b.Id });
 
-        Assert.False(await _service.DeleteAsync(a.Id));
         Assert.False(await _service.DeleteAsync(b.Id));
         Assert.All(_categories.Items, c => Assert.False(c.IsActive));
     }

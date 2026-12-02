@@ -232,6 +232,42 @@ public class BudgetPlanService
         });
     }
 
+    /// <summary>
+    /// Sets the savings reserve to a fixed amount from next month on, without touching the current or past
+    /// months: a plan that already started is closed this month and continues as a new version.
+    /// </summary>
+    public async Task<int> SetReserveFromNextMonthAsync(decimal amount)
+    {
+        if (amount <= 0)
+            throw new ArgumentException("La reserva debe ser mayor que cero.");
+
+        var next = CurrentMonth.AddMonths(1);
+        var plan = (await _plans.GetAllWithAllocationsAsync()).FirstOrDefault(p => p.AppliesTo(next.Year, next.Month))
+            ?? throw new InvalidOperationException($"No hay un plan para {MonthText(next)}. Créalo en Plan.");
+        var savings = new SavingsInput
+        {
+            Type = AllocationType.FixedAmount,
+            Value = amount,
+            AlertThresholdPercent = plan.AlertThresholdPercent
+        };
+
+        if (plan.EffectiveFrom >= next)
+        {
+            Apply(plan, savings);
+            await _plans.SaveAsync(plan);
+            return plan.Id;
+        }
+
+        var version = new BudgetPlan
+        {
+            Name = plan.Name, EffectiveFrom = next, EffectiveTo = plan.EffectiveTo, Allocations = Copy(plan.Allocations)
+        };
+        Apply(version, savings);
+        plan.EffectiveTo = next.AddDays(-1);
+        await _plans.SaveAsync(version, plan);
+        return version.Id;
+    }
+
     /// <summary>Finishes the plan in force at the end of the given month (the current one or a later one).</summary>
     public async Task EndAsync(int id, DateOnly endMonth)
     {
