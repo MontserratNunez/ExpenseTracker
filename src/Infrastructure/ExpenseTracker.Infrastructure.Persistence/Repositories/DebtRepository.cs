@@ -52,6 +52,25 @@ public class DebtRepository : Repository<Debt>, IDebtRepository
         await context.SaveChangesAsync();
     }
 
+    public async Task UpdatePaymentAsync(DebtPayment payment)
+    {
+        await using var context = await Factory.CreateDbContextAsync();
+
+        var current = await context.DebtPayments.FirstOrDefaultAsync(p => p.Id == payment.Id)
+            ?? throw new InvalidOperationException("El pago no existe.");
+
+        current.InterestPortion = payment.InterestPortion;
+        current.PrincipalPortion = payment.PrincipalPortion;
+        current.OtherCharges = payment.OtherCharges;
+        await context.SaveChangesAsync();
+    }
+
+    public async Task<List<DebtPayment>> GetPaymentsAsync()
+    {
+        await using var context = await Factory.CreateDbContextAsync();
+        return await context.DebtPayments.AsNoTracking().ToListAsync();
+    }
+
     public async Task DeletePaymentAsync(int paymentId)
     {
         await using var context = await Factory.CreateDbContextAsync();

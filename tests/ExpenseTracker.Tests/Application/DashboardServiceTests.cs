@@ -59,7 +59,7 @@ public class DashboardServiceTests
         _income = new IncomeService(_sources, _incomes, _plans, _accounts, _skipped, _currency, _dates);
         var ledger = new MonthlyLedgerService(_expenses, _recurring, _debts, _currency, _dates);
         _expenseService = new ExpenseService(_expenses, _categories, _accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), _recurring, _currency, ledger, _dates);
-        _debtService = new DebtService(_debts, _currency, _dates);
+        _debtService = new DebtService(_debts, FakeAccounts.WithCash(), _currency, _dates);
         _budget = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
         _goalService = new GoalService(_goals, _categories, _expenses, _budget, _dates);
         var forecast = new ForecastService(_expenses, _recurring, _debts, _categories, _currency, _budget, _income, _dates);
@@ -138,7 +138,7 @@ public class DashboardServiceTests
     {
         await AddIncomeAsync(50_000m);
         var paid = await _debtService.CreateAsync(DebtInput("Prestamo", 10_000m, 2_000m, day: 5));
-        await _debtService.RegisterPaymentAsync(paid.Id, new DebtPaymentInput { Amount = 2_000m, Date = new DateOnly(2026, 11, 5) });
+        await _debtService.RegisterPaymentAsync(paid.Id, new DebtPaymentInput { FromAccountId = FakeAccounts.CashId, Amount = 2_000m, Date = new DateOnly(2026, 11, 5) });
         await _debtService.CreateAsync(DebtInput("Tarjeta", 9_000m, 3_000m, day: 25));
 
         var dashboard = await _service.GetAsync();
@@ -195,7 +195,7 @@ public class DashboardServiceTests
     public async Task Upcoming_IgnoresOneTimeExpensesAndAlreadyPaidInstallments()
     {
         var debt = await _debtService.CreateAsync(DebtInput("Prestamo", 10_000m, 2_000m, day: 20));
-        await _debtService.RegisterPaymentAsync(debt.Id, new DebtPaymentInput { Amount = 2_000m, Date = new DateOnly(2026, 11, 10) });
+        await _debtService.RegisterPaymentAsync(debt.Id, new DebtPaymentInput { FromAccountId = FakeAccounts.CashId, Amount = 2_000m, Date = new DateOnly(2026, 11, 10) });
         await SpendAsync("Cena", 900m, new DateOnly(2026, 11, 19));
 
         Assert.Empty((await _service.GetAsync()).UpcomingPayments);

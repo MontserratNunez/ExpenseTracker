@@ -517,13 +517,25 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                     b.Property<int>("DebtId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("FromAccountId")
+                        .HasColumnType("int");
+
                     b.Property<decimal>("InterestPortion")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<decimal>("OtherCharges")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<decimal>("PrincipalPortion")
                         .HasPrecision(18, 2)
@@ -540,6 +552,8 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("DebtId");
+
+                    b.HasIndex("FromAccountId");
 
                     b.HasIndex("UserId", "Date");
 
@@ -1176,6 +1190,11 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                         .HasForeignKey("DebtId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("ExpenseTracker.Core.Domain.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("FromAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Debt");
                 });

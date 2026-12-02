@@ -23,7 +23,7 @@ public class DebtServiceTests
     {
         _settings.Items.Add(new UserSettings { Id = 1, BaseCurrency = Currency.DOP });
         _currency = new CurrencyService(_settings, _rates, _dates);
-        _service = new DebtService(_debts, _currency, _dates);
+        _service = new DebtService(_debts, FakeAccounts.WithCash(), _currency, _dates);
         _ledger = new MonthlyLedgerService(new FakeExpenseRepository(_categories), new FakeRecurringExpenseRepository(_categories, new FakeRepository<SkippedOccurrence>()), _debts, _currency, _dates);
     }
 
@@ -43,7 +43,7 @@ public class DebtServiceTests
     private static DebtInput Small(decimal original = 3_000m, decimal installment = 1_000m) => new()
     {
         Name = "Tarjeta",
-        DebtType = DebtType.CreditCard,
+        DebtType = DebtType.Loan,
         OriginalAmount = original,
         AnnualInterestRate = 0m,
         MonthlyPayment = installment,
@@ -51,7 +51,7 @@ public class DebtServiceTests
         StartDate = new DateOnly(2026, 1, 1)
     };
 
-    private static DebtPaymentInput Pay(decimal amount, DateOnly date) => new() { Amount = amount, Date = date };
+    private static DebtPaymentInput Pay(decimal amount, DateOnly date) => new() { FromAccountId = FakeAccounts.CashId, Amount = amount, Date = date };
 
     [Fact]
     public async Task Summary_MatchesEnunciadoExample_BalanceAndPercentPaid()
@@ -122,7 +122,7 @@ public class DebtServiceTests
     {
         var input = new DebtInput
         {
-            Name = "Carro", DebtType = DebtType.CarLoan, OriginalAmount = 100_000m, AnnualInterestRate = 12m,
+            Name = "Carro", DebtType = DebtType.Loan, OriginalAmount = 100_000m, AnnualInterestRate = 12m,
             PaymentDay = 15, StartDate = new DateOnly(2026, 11, 1), TermMonths = 12
         };
 
@@ -137,7 +137,7 @@ public class DebtServiceTests
         // Started 6 months ago with a 12 month term: 6 months left.
         var input = new DebtInput
         {
-            Name = "Carro", DebtType = DebtType.CarLoan, OriginalAmount = 60_000m, AnnualInterestRate = 0m,
+            Name = "Carro", DebtType = DebtType.Loan, OriginalAmount = 60_000m, AnnualInterestRate = 0m,
             PaymentDay = 15, StartDate = new DateOnly(2026, 5, 1), TermMonths = 12
         };
 

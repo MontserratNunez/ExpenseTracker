@@ -36,16 +36,37 @@ public class DebtDto
 
     /// <summary>Installment for the payment form: the usual one, or less when the balance is smaller.</summary>
     public decimal SuggestedPayment { get; set; }
+
+    /// <summary>Interest paid until today, and the other charges (insurance, fees) that came with the installments.</summary>
+    public decimal InterestPaid { get; set; }
+
+    public decimal OtherChargesPaid { get; set; }
+
+    /// <summary>Interest still to pay according to the projection; null when the installment never pays the debt off.</summary>
+    public decimal? InterestRemaining { get; set; }
 }
 
 public class DebtPaymentDto
 {
     public int Id { get; set; }
+    public DebtPaymentKind Kind { get; set; }
+    public int? FromAccountId { get; set; }
+    public decimal OtherCharges { get; set; }
     public decimal Amount { get; set; }
     public DateOnly Date { get; set; }
     public decimal InterestPortion { get; set; }
     public decimal PrincipalPortion { get; set; }
     public string? Notes { get; set; }
+}
+
+/// <summary>What an extra payment to the principal would change.</summary>
+public class ExtraPrincipalPreviewDto
+{
+    /// <summary>Null when the debt is not paid off with the installment, with or without the extra payment.</summary>
+    public int? MonthsSaved { get; set; }
+
+    public decimal? InterestSaved { get; set; }
+    public DateOnly? NewPayoffDate { get; set; }
 }
 
 public class DebtDetailDto

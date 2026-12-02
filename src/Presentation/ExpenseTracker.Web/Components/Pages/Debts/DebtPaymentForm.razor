@@ -1,5 +1,8 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
 @using ExpenseTracker.Core.Application.DTOs.Debts
+@using ExpenseTracker.Core.Application.Helpers
 @using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
 
 <SidePanel IsOpen="Visible" Title="Registrar pago" OnClose="OnCancel">
     <EditForm Model="Model" OnValidSubmit="OnSave" FormName="debt-payment-form">
@@ -7,10 +10,63 @@
             <DataAnnotationsValidator />
             <ErrorAlert Message="@Error" />
 
+            <fieldset class="origin-choice">
+                <legend>¿Qué pagas?</legend>
+                <div class="origin-choice__buttons" role="group" aria-label="¿Qué pagas?">
+                    <button type="button" class="origin-choice__button" aria-pressed="@(Model.Kind == DebtPaymentKind.Installment ? "true" : "false")"
+                            @onclick="() => ChooseKindAsync(DebtPaymentKind.Installment)">Cuota</button>
+                    <button type="button" class="origin-choice__button" aria-pressed="@(Model.Kind == DebtPaymentKind.ExtraPrincipal ? "true" : "false")"
+                            @onclick="() => ChooseKindAsync(DebtPaymentKind.ExtraPrincipal)">Abono a capital</button>
+                </div>
+            </fieldset>
+
+            <AppSelect TValue="int?" Label="Desde qué cuenta" @bind-Value="Model.FromAccountId">
+                @if (Choices.Count == 0)
+                {
+                    <option value="">No tienes ninguna cuenta en @Currency: créala en Cuentas</option>
+                }
+                @foreach (var account in Choices)
+                {
+                    <option value="@account.Id">@account.Name (@account.Currency)</option>
+                }
+            </AppSelect>
+
             <MoneyInput Label="Monto" ShowCurrencySelector="false" Currency="Currency"
-                        Hint="Se divide automáticamente en interés y capital." @bind-Amount="Model.Amount" />
+                        Hint="@(Model.Kind == DebtPaymentKind.Installment ? "Se divide automáticamente en interés y capital." : "Todo el monto baja el capital de la deuda.")"
+                        Amount="Model.Amount" AmountChanged="AmountChangedAsync" />
 
             <AppDate TValue="DateOnly" Label="Fecha" @bind-Value="Model.Date" />
+
+            @if (Model.Kind == DebtPaymentKind.Installment)
+            {
+                <details class="debt-split">
+                    <summary>Dividir como dice el estado del banco (opcional)</summary>
+                    <MoneyInput Label="Interés" ShowCurrencySelector="false" Currency="Currency" @bind-Amount="InterestValue"
+                                Hint="Si lo dejas vacío se calcula con la tasa de la deuda." />
+                    <MoneyInput Label="Seguro, mora y otros cargos" ShowCurrencySelector="false" Currency="Currency" @bind-Amount="Model.OtherCharges"
+                                Hint="Lo que viene en la cuota y no baja la deuda. Cuenta como costo, igual que el interés." />
+                </details>
+            }
+            else if (Preview is { } preview)
+            {
+                <InlineAlert Class="debt-preview">
+                    @if (preview.MonthsSaved is { } months && preview.InterestSaved is { } saved)
+                    {
+                        @if (months > 0)
+                        {
+                            <text>Terminarás de pagar @months @(months == 1 ? "mes" : "meses") antes@(saved > 0 ? " y ahorrarás " : ".")@if (saved > 0){<MoneyText Amount="saved" Currency="Currency" /><text> en intereses.</text>}</text>
+                        }
+                        else if (saved > 0)
+                        {
+                            <text>Ahorrarás <MoneyText Amount="saved" Currency="Currency" /> en intereses.</text>
+                        }
+                    }
+                    else if (preview.NewPayoffDate is { } payoff)
+                    {
+                        <text>Con este abono la deuda se salda en @UiLabels.MonthYear(payoff).</text>
+                    }
+                </InlineAlert>
+            }
 
             <AppInput Label="Notas" @bind-Value="Model.Notes" />
         </OverlayBody>
@@ -32,6 +88,18 @@
     [Parameter]
     public Currency Currency { get; set; } = Currency.DOP;
 
+    /// <summary>Active accounts. Only those in the currency of the debt can pay it.</summary>
+    [Parameter]
+    public List<AccountDto> Accounts { get; set; } = new();
+
+    /// <summary>What an extra payment would change, given by the page after <see cref="OnPreview"/>.</summary>
+    [Parameter]
+    public ExtraPrincipalPreviewDto? Preview { get; set; }
+
+    /// <summary>Raised when the kind or the amount change, so the page can calculate the preview.</summary>
+    [Parameter]
+    public EventCallback OnPreview { get; set; }
+
     [Parameter]
     public string? Error { get; set; }
 
@@ -40,4 +108,31 @@
 
     [Parameter]
     public EventCallback OnCancel { get; set; }
+
+    private List<AccountDto> Choices => Accounts.Where(a => a.Currency == Currency).ToList();
+
+    // Empty means "calculate it": the field cannot tell zero from nothing.
+    private decimal InterestValue
+    {
+        get => Model.InterestPortion ?? 0m;
+        set => Model.InterestPortion = value > 0 ? value : null;
+    }
+
+    private async Task AmountChangedAsync(decimal amount)
+    {
+        Model.Amount = amount;
+        await OnPreview.InvokeAsync();
+    }
+
+    private async Task ChooseKindAsync(DebtPaymentKind kind)
+    {
+        Model.Kind = kind;
+        if (kind == DebtPaymentKind.ExtraPrincipal)
+        {
+            Model.InterestPortion = null;
+            Model.OtherCharges = 0m;
+        }
+
+        await OnPreview.InvokeAsync();
+    }
 }

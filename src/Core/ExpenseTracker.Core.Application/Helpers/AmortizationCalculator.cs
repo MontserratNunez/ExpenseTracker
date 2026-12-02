@@ -1,4 +1,5 @@
 using ExpenseTracker.Core.Domain.Entities;
+using ExpenseTracker.Core.Domain.Enums;
 
 namespace ExpenseTracker.Core.Application.Helpers;
 
@@ -110,15 +111,16 @@ public static class AmortizationCalculator
     /// <summary>
     /// Pending installments of a debt: starts this month if no payment has been registered
     /// this month, otherwise next month (and never before the debt starts).
-    /// The debt must be loaded with its payments.
+    /// The debt must be loaded with its payments. An extra payment to the principal does not count as this month's installment.
+    /// <paramref name="balanceOverride"/> simulates another balance (what an extra payment would leave).
     /// </summary>
-    public static AmortizationResult ForDebt(Debt debt, DateOnly today, int maxMonths = DefaultMaxMonths)
+    public static AmortizationResult ForDebt(Debt debt, DateOnly today, int maxMonths = DefaultMaxMonths, decimal? balanceOverride = null)
     {
-        var balance = debt.GetRemainingBalance();
+        var balance = balanceOverride ?? debt.GetRemainingBalance();
         if (debt.IsClosed || balance <= 0)
             return new AmortizationResult { PaysOff = true };
 
-        var paidThisMonth = debt.Payments.Any(p => p.Date.Year == today.Year && p.Date.Month == today.Month);
+        var paidThisMonth = debt.Payments.Any(p => p.Kind == DebtPaymentKind.Installment && p.Date.Year == today.Year && p.Date.Month == today.Month);
         var first = new DateOnly(today.Year, today.Month, 1);
         if (paidThisMonth)
             first = first.AddMonths(1);

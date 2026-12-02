@@ -1,0 +1,50 @@
+@using ExpenseTracker.Core.Application.DTOs.Debts
+@using ExpenseTracker.Core.Domain.Enums
+
+@* The bank's statement is the right source: here the split of an installment is corrected to what it says. *@
+<AppModal IsOpen="Visible" Title="Corregir interés y capital" OnClose="OnCancel">
+    <ChildContent>
+        <ErrorAlert Message="@Error" />
+
+        @if (Payment is not null)
+        {
+            <p class="form-field__hint">
+                Pago del @Payment.Date.ToString("d") por <MoneyText Amount="Payment.Amount" Currency="Currency" />.
+                El capital es lo que queda del monto: el saldo de la deuda se recalcula.
+            </p>
+
+            <MoneyInput Label="Interés" ShowCurrencySelector="false" Currency="Currency" @bind-Amount="Model.InterestPortion" />
+            <MoneyInput Label="Seguro, mora y otros cargos" ShowCurrencySelector="false" Currency="Currency" @bind-Amount="Model.OtherCharges" />
+            <p class="form-field__hint" id="split-principal">
+                Capital: <MoneyText Amount="Payment.Amount - Model.InterestPortion - Model.OtherCharges" Currency="Currency" />
+            </p>
+        }
+    </ChildContent>
+    <Footer>
+        <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => OnCancel.InvokeAsync()">Cancelar</AppButton>
+        <AppButton OnClick="() => OnSave.InvokeAsync()">Guardar</AppButton>
+    </Footer>
+</AppModal>
+
+@code {
+    [Parameter]
+    public bool Visible { get; set; }
+
+    [Parameter]
+    public DebtPaymentDto? Payment { get; set; }
+
+    [Parameter, EditorRequired]
+    public DebtPaymentSplitInput Model { get; set; } = new();
+
+    [Parameter]
+    public Currency Currency { get; set; } = Currency.DOP;
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    [Parameter]
+    public EventCallback OnSave { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+}

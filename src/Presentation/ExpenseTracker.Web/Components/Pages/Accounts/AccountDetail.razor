@@ -71,6 +71,7 @@ else
                     <option value="@StatementFilter.Incomes">Ingresos</option>
                     <option value="@StatementFilter.Expenses">Gastos</option>
                     <option value="@StatementFilter.CardPayments">Pagos de tarjeta</option>
+                    <option value="@StatementFilter.DebtPayments">Pagos de deudas</option>
                 </select>
             </label>
         </div>
@@ -175,6 +176,7 @@ else
         StatementKind.Income => Icons.Incomes,
         StatementKind.Expense or StatementKind.Refund => Icons.Expenses,
         StatementKind.CardPayment => Icons.CreditCard,
+        StatementKind.DebtPayment => Icons.Debts,
         _ => Icons.Transfer
     };
 

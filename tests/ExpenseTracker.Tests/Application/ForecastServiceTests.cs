@@ -55,7 +55,7 @@ public class ForecastServiceTests
         _income = new IncomeService(_sources, _incomes, _plans, _accounts, _skipped, _currency, _dates);
         var ledger = new MonthlyLedgerService(_expenses, _recurring, _debts, _currency, _dates);
         _expenseService = new ExpenseService(_expenses, _categories, _accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), _recurring, _currency, ledger, _dates);
-        _debtService = new DebtService(_debts, _currency, _dates);
+        _debtService = new DebtService(_debts, FakeAccounts.WithCash(), _currency, _dates);
         _budget = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
         _service = new ForecastService(_expenses, _recurring, _debts, _categories, _currency, _budget, _income, _dates);
     }
@@ -76,7 +76,7 @@ public class ForecastServiceTests
 
     private static DebtInput SmallDebt(decimal original, decimal installment, int day = 10) => new()
     {
-        Name = "Tarjeta", DebtType = DebtType.CreditCard, OriginalAmount = original, MonthlyPayment = installment,
+        Name = "Tarjeta", DebtType = DebtType.Loan, OriginalAmount = original, MonthlyPayment = installment,
         PaymentDay = day, StartDate = new DateOnly(2026, 1, 1)
     };
 
@@ -198,7 +198,7 @@ public class ForecastServiceTests
     public async Task RestOfYear_AfterPayingThisMonthsInstallment_OnlyCountsTheRest()
     {
         var debt = await _debtService.CreateAsync(SmallDebt(3_000m, 1_000m));
-        await _debtService.RegisterPaymentAsync(debt.Id, new DebtPaymentInput { Amount = 1_000m, Date = new DateOnly(2026, 11, 12) });
+        await _debtService.RegisterPaymentAsync(debt.Id, new DebtPaymentInput { FromAccountId = FakeAccounts.CashId, Amount = 1_000m, Date = new DateOnly(2026, 11, 12) });
 
         var rest = await _service.GetRestOfYearAsync();
 
@@ -209,7 +209,7 @@ public class ForecastServiceTests
     public async Task Debts_SettledDebtAddsNothing()
     {
         var debt = await _debtService.CreateAsync(SmallDebt(1_000m, 1_000m));
-        await _debtService.RegisterPaymentAsync(debt.Id, new DebtPaymentInput { Amount = 1_000m, Date = new DateOnly(2026, 11, 1) });
+        await _debtService.RegisterPaymentAsync(debt.Id, new DebtPaymentInput { FromAccountId = FakeAccounts.CashId, Amount = 1_000m, Date = new DateOnly(2026, 11, 1) });
 
         Assert.Equal(0m, (await _service.GetNextYearAsync()).DebtsTotal);
     }

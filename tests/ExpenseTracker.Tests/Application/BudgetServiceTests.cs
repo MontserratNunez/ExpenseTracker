@@ -51,7 +51,7 @@ public class BudgetServiceTests
         _income = new IncomeService(_sources, _incomes, _plans, _accounts, _skipped, currency, _dates);
         var ledger = new MonthlyLedgerService(_expenses, _recurring, _debts, currency, _dates);
         _expenseService = new ExpenseService(_expenses, _categories, _accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), _recurring, currency, ledger, _dates);
-        _debtService = new DebtService(_debts, currency, _dates);
+        _debtService = new DebtService(_debts, FakeAccounts.WithCash(), currency, _dates);
         _service = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
     }
 

@@ -23,6 +23,18 @@ public class FakeDebtRepository : FakeRepository<Debt>, IDebtRepository
         return Task.CompletedTask;
     }
 
+    public Task UpdatePaymentAsync(DebtPayment payment)
+    {
+        var current = Items.SelectMany(d => d.Payments).FirstOrDefault(p => p.Id == payment.Id)
+            ?? throw new InvalidOperationException("El pago no existe.");
+        current.InterestPortion = payment.InterestPortion;
+        current.PrincipalPortion = payment.PrincipalPortion;
+        current.OtherCharges = payment.OtherCharges;
+        return Task.CompletedTask;
+    }
+
+    public Task<List<DebtPayment>> GetPaymentsAsync() => Task.FromResult(Items.SelectMany(d => d.Payments).ToList());
+
     public Task DeletePaymentAsync(int paymentId)
     {
         var debt = Items.FirstOrDefault(d => d.Payments.Any(p => p.Id == paymentId))

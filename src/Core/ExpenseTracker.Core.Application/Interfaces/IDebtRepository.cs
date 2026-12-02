@@ -11,4 +11,8 @@ public interface IDebtRepository : IRepository<Debt>
     Task<List<Debt>> GetAllWithPaymentsAsync();
     Task AddPaymentAsync(DebtPayment payment);
     Task DeletePaymentAsync(int paymentId);
+    Task UpdatePaymentAsync(DebtPayment payment);
+
+    /// <summary>Every payment of every debt of the user.</summary>
+    Task<List<DebtPayment>> GetPaymentsAsync();
 }

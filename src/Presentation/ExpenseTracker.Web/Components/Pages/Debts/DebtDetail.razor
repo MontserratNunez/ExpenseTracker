@@ -1,10 +1,13 @@
 @page "/deudas/{id:int}"
+@using ExpenseTracker.Core.Application.DTOs.Accounts
 @using ExpenseTracker.Core.Application.DTOs.Debts
+@using ExpenseTracker.Core.Application.Helpers
 @using ExpenseTracker.Core.Application.Interfaces
 @using ExpenseTracker.Core.Application.Services
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject DebtService DebtService
+@inject AccountService AccountService
 @inject IDateProvider DateProvider
 @inject NavigationManager Navigation
 @inject ToastService Toasts
@@ -81,6 +84,30 @@ else if (detail is not null)
         </p>
     </section>
 
+    <section class="card-app debt-cost" aria-labelledby="debt-cost-title">
+        <h2 id="debt-cost-title">Costo de esta deuda</h2>
+        <dl class="debt-facts debt-facts--wide">
+            <div><dt>Interés pagado hasta hoy</dt><dd id="debt-interest-paid"><MoneyText Amount="d.InterestPaid" Currency="d.Currency" /></dd></div>
+            @if (d.OtherChargesPaid > 0)
+            {
+                <div><dt>Seguro y otros cargos pagados</dt><dd><MoneyText Amount="d.OtherChargesPaid" Currency="d.Currency" /></dd></div>
+            }
+            <div>
+                <dt>Interés que falta según la proyección</dt>
+                <dd id="debt-interest-left">
+                    @if (d.InterestRemaining is { } left)
+                    {
+                        <MoneyText Amount="left" Currency="d.Currency" />
+                    }
+                    else
+                    {
+                        <text>—</text>
+                    }
+                </dd>
+            </div>
+        </dl>
+    </section>
+
     <h2>Historial de pagos</h2>
     @if (detail.Payments.Count == 0)
     {
@@ -95,15 +122,31 @@ else if (detail is not null)
                 <li class="payment-row">
                     <span class="payment-row__date">@p.Date.ToString("d")</span>
                     <span class="payment-row__split">
-                        Interés <MoneyText Amount="p.InterestPortion" Currency="d.Currency" />
-                        <span aria-hidden="true"><span aria-hidden="true">·</span>nbsp;·<span aria-hidden="true">·</span>nbsp;</span>
-                        Capital <MoneyText Amount="p.PrincipalPortion" Currency="d.Currency" />
+                        @if (p.Kind == DebtPaymentKind.ExtraPrincipal)
+                        {
+                            <Badge Tone="Badge.BadgeTone.Green" Icon="@Icons.TrendDown">Abono a capital</Badge>
+                        }
+                        else
+                        {
+                            <text>Interés </text><MoneyText Amount="p.InterestPortion" Currency="d.Currency" />
+                            @if (p.OtherCharges > 0)
+                            {
+                                <span aria-hidden="true">&nbsp;·&nbsp;</span><text>Cargos </text><MoneyText Amount="p.OtherCharges" Currency="d.Currency" />
+                            }
+                            <span aria-hidden="true">&nbsp;·&nbsp;</span><text>Capital </text><MoneyText Amount="p.PrincipalPortion" Currency="d.Currency" />
+                        }
+                        <span class="payment-row__notes">@AccountName(p.FromAccountId)</span>
                         @if (!string.IsNullOrWhiteSpace(p.Notes))
                         {
                             <span class="payment-row__notes">@p.Notes</span>
                         }
                     </span>
                     <span class="payment-row__amount"><MoneyText Amount="p.Amount" Currency="d.Currency" /></span>
+                    @if (p.Kind == DebtPaymentKind.Installment)
+                    {
+                        <AppButton Variant="AppButton.ButtonVariant.Ghost" Size="AppButton.ButtonSize.Sm" Icon="@Icons.Edit"
+                                   AriaLabel="@($"Corregir interés y capital del pago del {p.Date:d}")" OnClick="() => StartSplit(p)" />
+                    }
                     <AppButton Variant="AppButton.ButtonVariant.Ghost" Size="AppButton.ButtonSize.Sm" Icon="@Icons.Delete"
                                AriaLabel="@($"Eliminar el pago del {p.Date:d}")" OnClick="() => AskDeletePayment(p)" />
                 </li>
@@ -170,7 +213,9 @@ else if (detail is not null)
 }
 
 <DebtForm Visible="showEdit" Title="Editar deuda" Model="debtInput" Error="@formError" OnSave="SaveEditAsync" OnCancel="CloseForms" />
-<DebtPaymentForm Visible="showPayment" Model="paymentInput" Currency="detail?.Debt.Currency ?? Currency.DOP" Error="@formError" OnSave="SavePaymentAsync" OnCancel="CloseForms" />
+<DebtPaymentForm Visible="showPayment" Model="paymentInput" Currency="detail?.Debt.Currency ?? Currency.DOP" Accounts="activeAccounts"
+                 Preview="preview" OnPreview="LoadPreviewAsync" Error="@formError" OnSave="SavePaymentAsync" OnCancel="CloseForms" />
+<DebtSplitForm Visible="showSplit" Payment="splitting" Model="splitInput" Currency="detail?.Debt.Currency ?? Currency.DOP" Error="@formError" OnSave="SaveSplitAsync" OnCancel="CloseForms" />
 
 <ConfirmDialog @bind-Visible="confirmDeleteDebt" Title="Eliminar deuda"
                Message="¿Eliminar esta deuda y todo su historial de pagos? Los pagos desaparecerán también de los gastos de cada mes."
@@ -196,6 +241,11 @@ else if (detail is not null)
     private DebtInput debtInput = new();
     private bool showPayment;
     private DebtPaymentInput paymentInput = new();
+    private List<AccountDto> activeAccounts = new();
+    private ExtraPrincipalPreviewDto? preview;
+    private bool showSplit;
+    private DebtPaymentDto? splitting;
+    private DebtPaymentSplitInput splitInput = new();
 
     private bool confirmDeleteDebt;
     private bool confirmDeletePayment;
@@ -223,7 +273,15 @@ else if (detail is not null)
         }
 
         amortization = showAmortization ? await DebtService.GetAmortizationAsync(Id) : null;
+        var accounts = await AccountService.ListAsync();
+        activeAccounts = accounts.Where(a => a.IsActive).ToList();
+        allAccountNames = accounts.ToDictionary(a => a.Id, a => a.Name);
     }
+
+    private string AccountName(int? accountId)
+        => accountId is null ? "Sin cuenta" : allAccountNames.GetValueOrDefault(accountId.Value, "Cuenta");
+
+    private Dictionary<int, string> allAccountNames = new();
 
     private async Task ToggleAmortizationAsync()
     {
@@ -265,14 +323,57 @@ else if (detail is not null)
     private void StartPayment()
     {
         ClearMessages();
-        paymentInput = new DebtPaymentInput { Amount = detail!.Debt.SuggestedPayment, Date = DateProvider.Today };
+        var currency = detail!.Debt.Currency;
+        paymentInput = new DebtPaymentInput
+        {
+            Amount = detail.Debt.SuggestedPayment,
+            Date = DateProvider.Today,
+            FromAccountId = activeAccounts.FirstOrDefault(a => a.Currency == currency && a.AccountType == AccountType.Bank)?.Id
+                ?? activeAccounts.FirstOrDefault(a => a.Currency == currency)?.Id
+        };
+        preview = null;
         showPayment = true;
     }
 
+    // An extra payment shows how much sooner the debt ends and how much interest it saves.
+    private async Task LoadPreviewAsync()
+    {
+        preview = null;
+        if (paymentInput.Kind != DebtPaymentKind.ExtraPrincipal || paymentInput.Amount <= 0)
+            return;
+
+        try
+        {
+            preview = await DebtService.PreviewExtraPrincipalAsync(Id, paymentInput.Amount);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            formError = ex.Message;
+        }
+    }
+
+    private void StartSplit(DebtPaymentDto payment)
+    {
+        ClearMessages();
+        splitting = payment;
+        splitInput = new DebtPaymentSplitInput { InterestPortion = payment.InterestPortion, OtherCharges = payment.OtherCharges };
+        showSplit = true;
+    }
+
+    private Task SaveSplitAsync() => SaveFormAsync(async () =>
+    {
+        await DebtService.UpdatePaymentSplitAsync(Id, splitting!.Id, splitInput);
+        message = "División actualizada: el saldo se recalculó.";
+    });
+
     private Task SavePaymentAsync() => SaveFormAsync(async () =>
     {
+        var extra = paymentInput.Kind == DebtPaymentKind.ExtraPrincipal ? await DebtService.PreviewExtraPrincipalAsync(Id, paymentInput.Amount) : null;
         await DebtService.RegisterPaymentAsync(Id, paymentInput);
-        message = "Pago registrado.";
+        message = extra is { MonthsSaved: > 0, InterestSaved: { } saved }
+            ? $"Abono registrado. Terminarás de pagar {extra.MonthsSaved} {(extra.MonthsSaved == 1 ? "mes" : "meses")} antes" +
+              (saved > 0 ? $" y ahorrarás {MoneyFormatter.Format(saved, detail!.Debt.Currency)} en intereses." : ".")
+            : "Pago registrado.";
     });
 
     private void AskDeletePayment(DebtPaymentDto payment)
@@ -344,6 +445,7 @@ else if (detail is not null)
     {
         showEdit = false;
         showPayment = false;
+        showSplit = false;
         formError = null;
     }
 

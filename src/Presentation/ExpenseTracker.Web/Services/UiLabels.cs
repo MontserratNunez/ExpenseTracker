@@ -23,9 +23,6 @@ public static class UiLabels
     {
         DebtType.Loan => "Préstamo",
         DebtType.Mortgage => "Hipoteca",
-        DebtType.CreditCard => "Tarjeta de crédito",
-        DebtType.CarLoan => "Préstamo de vehículo",
-        DebtType.Other => "Otra",
         _ => type.ToString()
     };
 

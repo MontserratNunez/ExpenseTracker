@@ -13,7 +13,7 @@ Aplicación para llevar el historial de ingresos, gastos y deudas, comparar el g
 | Gastos | Gastos reales con su origen (efectivo o cuenta) y plantillas recurrentes que son solo una expectativa hasta confirmarlas u omitirlas (o confirmarse solas si lo eliges). |
 | Cuentas y ahorros | Cuentas de banco y efectivo (para el día a día o para ahorrar) con su saldo calculado, depósitos, retiros, transferencias entre cuentas y ajuste de saldo. Mover dinero entre cuentas no es un gasto. |
 | Tarjetas | Tarjetas de crédito con saldos por moneda, límite, fecha de corte y fecha límite de pago; las compras son gastos y pagar la tarjeta es una transferencia desde una cuenta, así que no se cuenta dos veces. |
-| Deudas | Saldo, pagos divididos en interés y capital, y tabla de amortización. |
+| Deudas | Solo préstamos e hipotecas. Cada pago sale de una cuenta y se divide en interés, cargos y capital (editable según el banco); abonos a capital que muestran cuánto acortan y ahorran; costo total de la deuda y tabla de amortización. |
 | Plan | Planes con vigencia por meses: asignación por categoría (monto fijo o % del ingreso), estimado a fin de mes y línea de tiempo. El ahorro es una reserva del plan (lo mínimo a no gastar), no un gasto: se avisa al acercarse a ella. Un mes sin plan vigente se muestra "Sin plan". |
 | Metas | Progreso, aporte mensual necesario y proyección. |
 | Estimaciones | Próximo mes, resto del año y próximo año. |

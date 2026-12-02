@@ -30,8 +30,8 @@ public class AccountServiceTests
         var settings = new FakeRepository<UserSettings>();
         settings.Items.Add(new UserSettings { Id = 1, BaseCurrency = Currency.DOP });
         _currency = new CurrencyService(settings, _rates, _dates);
-        var balances = new AccountBalanceService(_accounts, _transfers, _adjustments, _incomes, _expenses, new FakeRepository<CreditCardPayment>(), _dates);
-        _service = new AccountService(_accounts, _transfers, _adjustments, _incomes, _expenses, new FakeRepository<CreditCardPayment>(), new FakeRepository<CreditCardBalance>(), new FakeRepository<CreditCard>(), _currency, _dates);
+        var balances = new AccountBalanceService(_accounts, _transfers, _adjustments, _incomes, _expenses, new FakeRepository<CreditCardPayment>(), new FakeDebtRepository(), _dates);
+        _service = new AccountService(_accounts, _transfers, _adjustments, _incomes, _expenses, new FakeRepository<CreditCardPayment>(), new FakeRepository<CreditCardBalance>(), new FakeRepository<CreditCard>(), new FakeDebtRepository(), _currency, _dates);
         _movements = new AccountMovementService(_accounts, _transfers, _adjustments, balances, _dates);
     }
 
@@ -64,7 +64,7 @@ public class AccountServiceTests
         var bank = await AddAsync("Banco X", 10_000m);
         var wallet = await AddAsync("Billetera", 0m, AccountType.Cash);
         await _movements.TransferAsync(new TransferInput { FromAccountId = bank, ToAccountId = wallet, AmountFrom = 2_000m, Date = new DateOnly(2026, 11, 20) });
-        var balances = new AccountBalanceService(_accounts, _transfers, _adjustments, _incomes, _expenses, new FakeRepository<CreditCardPayment>(), _dates);
+        var balances = new AccountBalanceService(_accounts, _transfers, _adjustments, _incomes, _expenses, new FakeRepository<CreditCardPayment>(), new FakeDebtRepository(), _dates);
 
         Assert.Equal(10_000m, await balances.GetBalanceAsync(bank, new DateOnly(2026, 11, 19)));
         Assert.Equal(8_000m, await balances.GetBalanceAsync(bank, new DateOnly(2026, 11, 20)));

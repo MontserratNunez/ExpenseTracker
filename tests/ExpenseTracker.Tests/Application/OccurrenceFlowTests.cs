@@ -47,7 +47,7 @@ public class OccurrenceFlowTests
         var ledger = new MonthlyLedgerService(_expenses, _recurring, new FakeDebtRepository(), _currency, _dates);
         _expenseService = new ExpenseService(_expenses, _categories, _accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), _recurring, _currency, ledger, _dates);
         _templates = new RecurringExpenseService(_recurring, _expenses, _skipped, _categories, _accounts, _currency, _dates);
-        _accountService = new AccountService(_accounts, _transfers, _adjustments, _incomes, _expenses, new FakeRepository<CreditCardPayment>(), new FakeRepository<CreditCardBalance>(), new FakeRepository<CreditCard>(), _currency, _dates);
+        _accountService = new AccountService(_accounts, _transfers, _adjustments, _incomes, _expenses, new FakeRepository<CreditCardPayment>(), new FakeRepository<CreditCardBalance>(), new FakeRepository<CreditCard>(), new FakeDebtRepository(), _currency, _dates);
         _auto = new AutoConfirmService(_templates, _income, _dates);
         _budget = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
         _impact = new SavingsImpactService(_budget, _expenses, _recurring, _currency, _dates);
