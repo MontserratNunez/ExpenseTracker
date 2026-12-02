@@ -50,8 +50,15 @@
                         {
                             <Badge Tone="Badge.BadgeTone.Gray">Inactiva</Badge>
                         }
+                        @if (c.IsSystem)
+                        {
+                            <Badge Tone="Badge.BadgeTone.Blue">Del sistema</Badge>
+                        }
                     </span>
-                    <DropdownMenu AriaLabel="@($"Acciones de {c.Name}")" Items="Menu(c)" />
+                    @if (!c.IsSystem)
+                    {
+                        <DropdownMenu AriaLabel="@($"Acciones de {c.Name}")" Items="Menu(c)" />
+                    }
                 </li>
             }
         </ul>

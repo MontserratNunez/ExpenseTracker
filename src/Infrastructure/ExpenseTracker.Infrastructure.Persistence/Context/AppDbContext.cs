@@ -34,6 +34,9 @@ public class AppDbContext : DbContext
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<Transfer> Transfers => Set<Transfer>();
     public DbSet<AccountAdjustment> AccountAdjustments => Set<AccountAdjustment>();
+    public DbSet<CreditCard> CreditCards => Set<CreditCard>();
+    public DbSet<CreditCardBalance> CreditCardBalances => Set<CreditCardBalance>();
+    public DbSet<CreditCardPayment> CreditCardPayments => Set<CreditCardPayment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

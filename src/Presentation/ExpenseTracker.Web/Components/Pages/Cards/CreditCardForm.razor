@@ -1,0 +1,234 @@
+@using ExpenseTracker.Core.Application.DTOs.CreditCards
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@inject CreditCardService CardService
+@inject IDateProvider DateProvider
+
+@* Creates a card or edits what can change. Only an alias: never the number, the CVV or the expiry. *@
+<AppModal IsOpen="Visible" Title="@(Card is null ? "Nueva tarjeta" : "Editar tarjeta")" OnClose="OnCancel">
+    <ChildContent>
+        <ErrorAlert Message="@error" />
+
+        <div class="form-field">
+            <label class="form-field__label" for="card-name">Nombre</label>
+            <input id="card-name" class="field" maxlength="100" placeholder="Visa Banco X" @bind="name" @bind:event="oninput" />
+            <p class="form-field__hint">Solo un apodo. No escribas el número, el código de seguridad ni el vencimiento.</p>
+        </div>
+        <div class="form-field">
+            <label class="form-field__label" for="card-issuer">Emisor (opcional)</label>
+            <input id="card-issuer" class="field" maxlength="100" placeholder="Banco X" @bind="issuer" />
+        </div>
+        <div class="form-grid">
+            <div class="form-field">
+                <label class="form-field__label" for="card-statement-day">Día de corte</label>
+                <input id="card-statement-day" type="number" min="1" max="28" class="field" @bind="statementDay" />
+            </div>
+            <div class="form-field">
+                <label class="form-field__label" for="card-due-day">Día límite de pago</label>
+                <input id="card-due-day" type="number" min="1" max="28" class="field" @bind="dueDay" />
+            </div>
+        </div>
+
+        @foreach (var currency in Enum.GetValues<Currency>())
+        {
+            var c = currency;
+            var line = lines[c];
+            <fieldset class="card-currency">
+                <legend>
+                    <label class="plan-check">
+                        <input type="checkbox" checked="@line.Enabled" disabled="@(!CanToggle(c))" @onchange="e => line.Enabled = (bool)e.Value!" />
+                        Tiene saldo en @c
+                    </label>
+                </legend>
+                @if (line.Enabled)
+                {
+                    <div class="form-grid">
+                        <div class="form-field">
+                            <label class="form-field__label" for="card-limit-@c">Límite de crédito (@c)</label>
+                            <input id="card-limit-@c" class="field" inputmode="decimal" placeholder="0.00" @bind="line.Limit" @bind:event="oninput" />
+                        </div>
+                        <div class="form-field">
+                            <label class="form-field__label" for="card-allowance-@c">Sobregiro permitido (@c)</label>
+                            <input id="card-allowance-@c" class="field" inputmode="decimal" placeholder="0.00" @bind="line.Allowance" @bind:event="oninput" />
+                        </div>
+                    </div>
+                    @if (Card is null || line.IsNew)
+                    {
+                        <div class="form-grid">
+                            <div class="form-field">
+                                <label class="form-field__label" for="card-opening-@c">Deuda actual (@c)</label>
+                                <input id="card-opening-@c" class="field" inputmode="decimal" placeholder="0.00" @bind="line.Opening" @bind:event="oninput" />
+                            </div>
+                            <div class="form-field">
+                                <label class="form-field__label" for="card-opening-date-@c">Fecha de esa deuda</label>
+                                <input id="card-opening-date-@c" type="date" class="field" max="@DateProvider.Today.ToString("yyyy-MM-dd")" @bind="line.OpeningDate" />
+                            </div>
+                        </div>
+                    }
+                    <div class="form-grid">
+                        <div class="form-field">
+                            <label class="form-field__label" for="card-rate-@c">Tasa anual % (opcional)</label>
+                            <input id="card-rate-@c" class="field" inputmode="decimal" placeholder="0" @bind="line.Rate" @bind:event="oninput" />
+                        </div>
+                        <div class="form-field">
+                            <label class="form-field__label" for="card-minimum-@c">Pago mínimo % (opcional)</label>
+                            <input id="card-minimum-@c" class="field" inputmode="decimal" placeholder="0" @bind="line.Minimum" @bind:event="oninput" />
+                        </div>
+                    </div>
+                }
+            </fieldset>
+        }
+
+        @if (Card is not null)
+        {
+            <p class="form-field__hint">La deuda inicial y la moneda no cambian: la deuda se explica con compras y pagos.</p>
+            <label class="plan-check">
+                <input type="checkbox" @bind="isActive" /> Tarjeta activa
+            </label>
+        }
+    </ChildContent>
+    <Footer>
+        <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => OnCancel.InvokeAsync()">Cancelar</AppButton>
+        <AppButton OnClick="SaveAsync">Guardar</AppButton>
+    </Footer>
+</AppModal>
+
+@code {
+    [Parameter]
+    public bool Visible { get; set; }
+
+    /// <summary>The card being edited; null creates a new one.</summary>
+    [Parameter]
+    public CreditCardDto? Card { get; set; }
+
+    [Parameter]
+    public Currency BaseCurrency { get; set; } = Currency.DOP;
+
+    /// <summary>Raised with the message to show after saving.</summary>
+    [Parameter]
+    public EventCallback<string> OnSaved { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private sealed class Line
+    {
+        public bool Enabled { get; set; }
+        public bool IsNew { get; set; }
+        public bool HasMovements { get; set; }
+        public string Limit { get; set; } = string.Empty;
+        public string Allowance { get; set; } = string.Empty;
+        public string Opening { get; set; } = string.Empty;
+        public DateOnly OpeningDate { get; set; }
+        public string Rate { get; set; } = string.Empty;
+        public string Minimum { get; set; } = string.Empty;
+    }
+
+    private readonly Dictionary<Currency, Line> lines = Enum.GetValues<Currency>().ToDictionary(c => c, _ => new Line());
+    private string name = string.Empty;
+    private string issuer = string.Empty;
+    private int statementDay = 15;
+    private int dueDay = 5;
+    private bool isActive = true;
+    private string? error;
+    private bool wasVisible;
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && !wasVisible)
+        {
+            error = null;
+            name = Card?.Name ?? string.Empty;
+            issuer = Card?.Issuer ?? string.Empty;
+            statementDay = Card?.StatementDay ?? 15;
+            dueDay = Card?.DueDay ?? 5;
+            isActive = Card?.IsActive ?? true;
+
+            foreach (var currency in Enum.GetValues<Currency>())
+            {
+                var existing = Card?.Balances.FirstOrDefault(b => b.Currency == currency);
+                lines[currency] = existing is null
+                    ? new Line { Enabled = Card is null && currency == BaseCurrency, IsNew = true, OpeningDate = DateProvider.Today }
+                    : new Line
+                    {
+                        Enabled = true,
+                        HasMovements = existing.HasMovements,
+                        Limit = MoneyParser.Format(existing.CreditLimit),
+                        Allowance = MoneyParser.Format(existing.OverLimitAllowance),
+                        Rate = existing.AnnualInterestRate?.ToString("0.##") ?? string.Empty,
+                        Minimum = existing.MinimumPaymentPercent?.ToString("0.##") ?? string.Empty
+                    };
+            }
+        }
+
+        wasVisible = Visible;
+    }
+
+    // A currency that has movements cannot be taken away.
+    private bool CanToggle(Currency currency) => !lines[currency].HasMovements;
+
+    private async Task SaveAsync()
+    {
+        error = null;
+        try
+        {
+            var input = new CreditCardInput
+            {
+                Name = name,
+                Issuer = issuer,
+                StatementDay = statementDay,
+                DueDay = dueDay,
+                IsActive = isActive
+            };
+
+            foreach (var (currency, line) in lines.Where(l => l.Value.Enabled))
+            {
+                if (!MoneyParser.TryParse(line.Limit, out var limit, out var limitError)
+                    || !MoneyParser.TryParse(line.Allowance, out var allowance, out limitError)
+                    || !MoneyParser.TryParse(line.Opening, out var opening, out limitError)
+                    || !TryPercent(line.Rate, out var rate)
+                    || !TryPercent(line.Minimum, out var minimum))
+                {
+                    error = limitError ?? "Revisa los montos y los porcentajes: deben ser números.";
+                    return;
+                }
+
+                input.Balances.Add(new CreditCardBalanceInput
+                {
+                    Currency = currency,
+                    CreditLimit = limit,
+                    OverLimitAllowance = allowance,
+                    OpeningBalance = opening,
+                    OpeningDate = line.OpeningDate,
+                    AnnualInterestRate = rate,
+                    MinimumPaymentPercent = minimum
+                });
+            }
+
+            if (Card is null)
+                await CardService.CreateAsync(input);
+            else
+                await CardService.UpdateAsync(Card.Id, input);
+
+            await OnSaved.InvokeAsync(Card is null ? "Tarjeta creada." : "Tarjeta actualizada.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private static bool TryPercent(string text, out decimal? value)
+    {
+        value = null;
+        if (string.IsNullOrWhiteSpace(text))
+            return true;
+        if (!decimal.TryParse(text.Trim(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+            return false;
+
+        value = parsed;
+        return true;
+    }
+}

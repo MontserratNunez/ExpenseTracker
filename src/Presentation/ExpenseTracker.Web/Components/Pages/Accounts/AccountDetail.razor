@@ -70,6 +70,7 @@ else
                     <option value="@StatementFilter.Adjustments">Ajustes</option>
                     <option value="@StatementFilter.Incomes">Ingresos</option>
                     <option value="@StatementFilter.Expenses">Gastos</option>
+                    <option value="@StatementFilter.CardPayments">Pagos de tarjeta</option>
                 </select>
             </label>
         </div>
@@ -173,6 +174,7 @@ else
         StatementKind.Adjustment => Icons.Adjust,
         StatementKind.Income => Icons.Incomes,
         StatementKind.Expense or StatementKind.Refund => Icons.Expenses,
+        StatementKind.CardPayment => Icons.CreditCard,
         _ => Icons.Transfer
     };
 

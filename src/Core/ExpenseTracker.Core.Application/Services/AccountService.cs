@@ -14,6 +14,9 @@ public class AccountService
     private readonly IRepository<AccountAdjustment> _adjustments;
     private readonly IRepository<Income> _incomes;
     private readonly IRepository<Expense> _expenses;
+    private readonly IRepository<CreditCardPayment> _cardPayments;
+    private readonly IRepository<CreditCardBalance> _cardBalances;
+    private readonly IRepository<CreditCard> _cards;
     private readonly CurrencyService _currency;
     private readonly IDateProvider _dateProvider;
 
@@ -23,6 +26,9 @@ public class AccountService
         IRepository<AccountAdjustment> adjustments,
         IRepository<Income> incomes,
         IRepository<Expense> expenses,
+        IRepository<CreditCardPayment> cardPayments,
+        IRepository<CreditCardBalance> cardBalances,
+        IRepository<CreditCard> cards,
         CurrencyService currency,
         IDateProvider dateProvider)
     {
@@ -31,6 +37,9 @@ public class AccountService
         _adjustments = adjustments;
         _incomes = incomes;
         _expenses = expenses;
+        _cardPayments = cardPayments;
+        _cardBalances = cardBalances;
+        _cards = cards;
         _currency = currency;
         _dateProvider = dateProvider;
     }
@@ -42,6 +51,7 @@ public class AccountService
         public List<AccountAdjustment> Adjustments { get; init; } = new();
         public List<Income> Incomes { get; init; } = new();
         public List<Expense> Expenses { get; init; } = new();
+        public List<CreditCardPayment> CardPayments { get; init; } = new();
     }
 
     // ---------- Queries ----------
@@ -135,6 +145,24 @@ public class AccountService
             }, 4));
         }
 
+        var payments = data.CardPayments.Where(p => p.FromAccountId == accountId).ToList();
+        if (payments.Count > 0)
+        {
+            var balances = (await _cardBalances.ListAsync()).ToDictionary(b => b.Id);
+            var cards = (await _cards.ListAsync()).ToDictionary(c => c.Id);
+            foreach (var p in payments)
+            {
+                var card = balances.TryGetValue(p.CreditCardBalanceId, out var balance) ? cards.GetValueOrDefault(balance.CreditCardId) : null;
+                lines.Add((new StatementLineDto
+                {
+                    Date = p.Date, Kind = StatementKind.CardPayment, Description = $"Pago de tarjeta: {card?.Name}",
+                    Amount = -p.AmountDebited, MovementId = p.Id,
+                    OtherAmount = balance is not null && balance.Currency != account.Currency ? p.AmountCredited : null,
+                    OtherCurrency = balance is not null && balance.Currency != account.Currency ? balance.Currency : null
+                }, 5));
+            }
+        }
+
         // Oldest first to add up, with the opening balance leading its day.
         var ordered = lines.Where(l => l.Line.Date <= _dateProvider.Today).OrderBy(l => l.Line.Date).ThenBy(l => l.Order).ThenBy(l => l.Line.MovementId).Select(l => l.Line).ToList();
         decimal running = 0m;
@@ -152,6 +180,7 @@ public class AccountService
             StatementFilter.Adjustments => ordered.Where(l => l.Kind == StatementKind.Adjustment),
             StatementFilter.Incomes => ordered.Where(l => l.Kind == StatementKind.Income),
             StatementFilter.Expenses => ordered.Where(l => l.Kind is StatementKind.Expense or StatementKind.Refund),
+            StatementFilter.CardPayments => ordered.Where(l => l.Kind == StatementKind.CardPayment),
             _ => ordered.AsEnumerable()
         };
 
@@ -240,16 +269,18 @@ public class AccountService
         Transfers = await _transfers.ListAsync(),
         Adjustments = await _adjustments.ListAsync(),
         Incomes = await _incomes.ListAsync(),
-        Expenses = await _expenses.ListAsync(e => e.AccountId != null)
+        Expenses = await _expenses.ListAsync(e => e.AccountId != null),
+        CardPayments = await _cardPayments.ListAsync()
     };
 
     private async Task<List<AccountDto>> ToDtosAsync(Data data)
     {
         var today = _dateProvider.Today;
-        var balances = AccountBalanceService.Calculate(data.Accounts, data.Transfers, data.Adjustments, data.Incomes, data.Expenses, today);
+        var balances = AccountBalanceService.Calculate(data.Accounts, data.Transfers, data.Adjustments, data.Incomes, data.Expenses, data.CardPayments, today);
         var used = data.Transfers.SelectMany(t => new[] { t.FromAccountId, t.ToAccountId })
             .Concat(data.Adjustments.Select(a => a.AccountId))
             .Concat(data.Incomes.Select(i => i.AccountId))
+            .Concat(data.CardPayments.Select(p => p.FromAccountId))
             .Concat(data.Expenses.Where(e => e.AccountId is not null).Select(e => e.AccountId!.Value))
             .ToHashSet();
 

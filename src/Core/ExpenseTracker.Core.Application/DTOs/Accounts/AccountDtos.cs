@@ -64,7 +64,8 @@ public enum StatementKind
     Adjustment = 4,
     Income = 5,
     Expense = 6,
-    Refund = 7
+    Refund = 7,
+    CardPayment = 8
 }
 
 /// <summary>One line of the statement of an account, with the balance after it.</summary>
@@ -94,7 +95,8 @@ public enum StatementFilter
     Transfers = 1,
     Adjustments = 2,
     Incomes = 3,
-    Expenses = 4
+    Expenses = 4,
+    CardPayments = 5
 }
 
 public class StatementDto

@@ -115,6 +115,7 @@ public class MonthlyLedgerService
             AmountInBase = sign * expense.AmountInBase,
             PaymentMethod = expense.PaymentMethod,
             AccountId = expense.AccountId,
+            CreditCardBalanceId = expense.CreditCardBalanceId,
             IsRefund = expense.IsRefund,
             IsExtraordinary = expense.IsExtraordinary,
             RecurringExpenseId = expense.RecurringExpenseId,

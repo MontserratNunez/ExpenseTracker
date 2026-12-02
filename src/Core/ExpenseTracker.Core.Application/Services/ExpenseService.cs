@@ -12,6 +12,8 @@ public class ExpenseService
     private readonly IExpenseRepository _expenses;
     private readonly IRepository<Category> _categories;
     private readonly IRepository<Account> _accounts;
+    private readonly IRepository<CreditCard> _cards;
+    private readonly IRepository<CreditCardBalance> _cardBalances;
     private readonly IRecurringExpenseRepository _recurring;
     private readonly CurrencyService _currency;
     private readonly MonthlyLedgerService _ledger;
@@ -21,6 +23,8 @@ public class ExpenseService
         IExpenseRepository expenses,
         IRepository<Category> categories,
         IRepository<Account> accounts,
+        IRepository<CreditCard> cards,
+        IRepository<CreditCardBalance> cardBalances,
         IRecurringExpenseRepository recurring,
         CurrencyService currency,
         MonthlyLedgerService ledger,
@@ -29,6 +33,8 @@ public class ExpenseService
         _expenses = expenses;
         _categories = categories;
         _accounts = accounts;
+        _cards = cards;
+        _cardBalances = cardBalances;
         _recurring = recurring;
         _currency = currency;
         _ledger = ledger;
@@ -93,6 +99,7 @@ public class ExpenseService
             CategoryId = deleted.CategoryId,
             PaymentMethod = deleted.PaymentMethod,
             AccountId = deleted.AccountId,
+            CreditCardBalanceId = deleted.CreditCardBalanceId,
             ChargedAmount = deleted.ChargedAmount,
             IsExtraordinary = deleted.IsExtraordinary,
             IsRefund = deleted.IsRefund,
@@ -257,7 +264,7 @@ public class ExpenseService
 
     private async Task ApplyAsync(Expense entity, ExpenseInput input)
     {
-        var account = await ResolveOriginAsync(input);
+        var (account, cardBalance) = await ResolveOriginAsync(input);
 
         entity.Name = input.Name.Trim();
         entity.Amount = input.Amount;
@@ -272,15 +279,16 @@ public class ExpenseService
         entity.ExchangeRateUsed = await _currency.GetRateAsync(input.Currency, input.Date);
 
         entity.PaymentMethod = input.PaymentMethod;
-        entity.AccountId = account.Id;
-        entity.ChargedAmount = await ChargedAmountAsync(account, input, entity.AmountInBase);
+        entity.AccountId = account?.Id;
+        entity.CreditCardBalanceId = cardBalance?.Id;
+        entity.ChargedAmount = await ChargedAmountAsync((account?.Currency ?? cardBalance!.Currency), input, entity.AmountInBase);
     }
 
     /// <summary>The account the expense was paid from, which has to match the way of paying.</summary>
-    private async Task<Account> ResolveOriginAsync(ExpenseInput input)
+    private async Task<(Account? Account, CreditCardBalance? Balance)> ResolveOriginAsync(ExpenseInput input)
     {
         if (input.PaymentMethod == PaymentMethod.CreditCard)
-            throw new InvalidOperationException("Las tarjetas de crédito aún no están disponibles.");
+            return (null, await ResolveCardAsync(input));
         if (input.PaymentMethod is not (PaymentMethod.BankAccount or PaymentMethod.Cash))
             throw new InvalidOperationException("Indica con qué pagaste: una cuenta o efectivo.");
         if (input.AccountId is not { } accountId)
@@ -297,18 +305,34 @@ public class ExpenseService
         if (input.Date < account.OpeningDate)
             throw new InvalidOperationException($"La cuenta «{account.Name}» empieza el {account.OpeningDate:d}: no puede tener gastos anteriores.");
 
-        return account;
+        return (account, null);
+    }
+
+    /// <summary>The card balance a purchase is charged to: its card has to be active and already exist on that date.</summary>
+    private async Task<CreditCardBalance> ResolveCardAsync(ExpenseInput input)
+    {
+        if (input.CreditCardBalanceId is not { } balanceId)
+            throw new InvalidOperationException("Elige la tarjeta con la que pagaste.");
+
+        var balance = await _cardBalances.GetByIdAsync(balanceId) ?? throw new InvalidOperationException("La tarjeta no existe.");
+        var card = await _cards.GetByIdAsync(balance.CreditCardId) ?? throw new InvalidOperationException("La tarjeta no existe.");
+        if (!card.IsActive)
+            throw new InvalidOperationException($"La tarjeta «{card.Name}» está desactivada.");
+        if (input.Date < balance.OpeningDate)
+            throw new InvalidOperationException($"La tarjeta «{card.Name}» empieza el {balance.OpeningDate:d}: no puede tener compras anteriores.");
+
+        return balance;
     }
 
     /// <summary>What the account was charged, only when its currency is not the one of the purchase (estimated when not given).</summary>
-    private async Task<decimal?> ChargedAmountAsync(Account account, ExpenseInput input, decimal amountInBase)
+    private async Task<decimal?> ChargedAmountAsync(Currency chargedIn, ExpenseInput input, decimal amountInBase)
     {
-        if (account.Currency == input.Currency)
+        if (chargedIn == input.Currency)
             return null;
         if (input.ChargedAmount is { } given)
             return given;
 
-        var rate = await _currency.GetRateAsync(account.Currency, input.Date);
+        var rate = await _currency.GetRateAsync(chargedIn, input.Date);
         return Math.Round(amountInBase / rate, 2, MidpointRounding.AwayFromZero);
     }
 
@@ -342,6 +366,7 @@ public class ExpenseService
         CategoryId = e.CategoryId,
         PaymentMethod = e.PaymentMethod,
         AccountId = e.AccountId,
+        CreditCardBalanceId = e.CreditCardBalanceId,
         ChargedAmount = e.ChargedAmount,
         RecurringExpenseId = e.RecurringExpenseId,
         OccurrenceDate = e.OccurrenceDate,

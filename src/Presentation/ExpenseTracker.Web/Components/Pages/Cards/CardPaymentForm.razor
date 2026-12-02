@@ -1,0 +1,233 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.CreditCards
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject CreditCardService CardService
+@inject IDateProvider DateProvider
+
+@* "Pagar tarjeta": the payment is a transfer from an account. It lowers the debt and the account, and it is not an expense. *@
+<AppModal IsOpen="Visible" Title="Pagar tarjeta" OnClose="OnCancel">
+    <ChildContent>
+        <ErrorAlert Message="@error" />
+
+        @if (Balance is not null)
+        {
+            <p class="card-pay__owed">
+                Debes <strong><MoneyText Amount="Balance.Debt" Currency="Balance.Currency" /></strong> en @Card?.Name (@Balance.Currency).
+            </p>
+
+            <div class="form-field">
+                <label class="form-field__label" for="pay-account">Pagar desde</label>
+                <select id="pay-account" class="field" @bind="accountId" @bind:after="Recalculate">
+                    @foreach (var option in Accounts)
+                    {
+                        <option value="@option.Id">@option.Name (@option.Currency) · @MoneyParser.Format(option.Balance)</option>
+                    }
+                </select>
+            </div>
+
+            <fieldset class="movement-choice">
+                <legend>¿Cuánto pagas?</legend>
+                @foreach (var (key, label, amount) in Options)
+                {
+                    var k = key;
+                    <label>
+                        <input type="radio" name="pay-option" checked="@(option == k)" @onchange="() => Choose(k)" />
+                        @label@(amount is { } a ? $": {MoneyParser.Format(a)} {Balance.Currency}" : "")
+                    </label>
+                }
+            </fieldset>
+
+            @if (SameCurrency)
+            {
+                <div class="form-field">
+                    <label class="form-field__label" for="pay-amount">Monto (@Balance.Currency)</label>
+                    <input id="pay-amount" class="field" inputmode="decimal" placeholder="0.00" disabled="@(option != Other)"
+                           @bind="debitedText" @bind:event="oninput" />
+                </div>
+            }
+            else
+            {
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label class="form-field__label" for="pay-amount">Monto que sale (@Account?.Currency)</label>
+                        <input id="pay-amount" class="field" inputmode="decimal" placeholder="0.00" @bind="debitedText" @bind:event="oninput" @bind:after="Recalculate" />
+                    </div>
+                    <div class="form-field">
+                        <label class="form-field__label" for="pay-credited">Monto que se abona (@Balance.Currency)</label>
+                        <input id="pay-credited" class="field" inputmode="decimal" placeholder="0.00" disabled="@(option != Other)"
+                               @bind="creditedText" @bind:event="oninput" @bind:after="Recalculate" />
+                    </div>
+                </div>
+                @if (rate is { Length: > 0 })
+                {
+                    <p class="form-field__hint" id="pay-rate">Tasa: @rate</p>
+                }
+            }
+
+            <div class="form-field">
+                <label class="form-field__label" for="pay-date">Fecha</label>
+                <input id="pay-date" type="date" class="field" max="@DateProvider.Today.ToString("yyyy-MM-dd")" @bind="date" />
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => OnCancel.InvokeAsync()">Cancelar</AppButton>
+        <AppButton OnClick="SaveAsync">Pagar</AppButton>
+    </Footer>
+</AppModal>
+
+@code {
+    private const string StatementOption = "statement";
+    private const string MinimumOption = "minimum";
+    private const string TotalOption = "total";
+    private const string Other = "other";
+
+    [Parameter]
+    public bool Visible { get; set; }
+
+    [Parameter]
+    public CreditCardDto? Card { get; set; }
+
+    /// <summary>The balance (currency) being paid.</summary>
+    [Parameter]
+    public CreditCardBalanceDto? Balance { get; set; }
+
+    /// <summary>Active accounts to pay from.</summary>
+    [Parameter]
+    public List<AccountDto> Accounts { get; set; } = new();
+
+    [Parameter]
+    public Currency BaseCurrency { get; set; } = Currency.DOP;
+
+    [Parameter]
+    public EventCallback<string> OnSaved { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private int accountId;
+    private string option = StatementOption;
+    private string debitedText = string.Empty;
+    private string creditedText = string.Empty;
+    private DateOnly date;
+    private string? rate;
+    private string? error;
+    private bool wasVisible;
+
+    private AccountDto? Account => Accounts.FirstOrDefault(a => a.Id == accountId);
+
+    private bool SameCurrency => Account is null || Balance is null || Account.Currency == Balance.Currency;
+
+    // The quick amounts, in the currency of the balance. Those that do not apply (nothing to pay) are not offered.
+    private IEnumerable<(string Key, string Label, decimal? Amount)> Options
+    {
+        get
+        {
+            if (Balance is null)
+                yield break;
+
+            if (Balance.ToPay > 0)
+                yield return (StatementOption, "Saldo al corte", Balance.ToPay);
+            if (Balance.MinimumPayment is { } minimum && minimum > 0)
+                yield return (MinimumOption, "Pago mínimo", minimum);
+            if (Balance.Debt > 0)
+                yield return (TotalOption, "Deuda total", Balance.Debt);
+            yield return (Other, "Otro monto", null);
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && !wasVisible)
+        {
+            error = null;
+            date = DateProvider.Today;
+            accountId = (Accounts.FirstOrDefault(a => a.Currency == Balance?.Currency) ?? Accounts.FirstOrDefault())?.Id ?? 0;
+            option = Options.Select(o => o.Key).FirstOrDefault() ?? Other;
+            Fill();
+        }
+
+        wasVisible = Visible;
+    }
+
+    private void Choose(string key)
+    {
+        option = key;
+        Fill();
+    }
+
+    private void Recalculate() => Fill(keepTyped: true);
+
+    // A quick option fills the amount in the currency of the balance; between currencies the user still says what left the account.
+    private void Fill(bool keepTyped = false)
+    {
+        if (Balance is null)
+            return;
+
+        var chosen = Options.FirstOrDefault(o => o.Key == option).Amount;
+        if (chosen is { } amount)
+        {
+            creditedText = MoneyParser.Format(amount);
+            if (SameCurrency)
+                debitedText = creditedText;
+            else if (!keepTyped)
+                debitedText = string.Empty;
+        }
+        else if (!keepTyped)
+        {
+            debitedText = string.Empty;
+            creditedText = string.Empty;
+        }
+
+        UpdateRate();
+    }
+
+    private void UpdateRate()
+    {
+        rate = null;
+        if (Balance is null || Account is null || SameCurrency)
+            return;
+
+        if (MoneyParser.TryParse(debitedText, out var debited, out _) && MoneyParser.TryParse(creditedText, out var credited, out _)
+            && debited > 0 && credited > 0)
+        {
+            var text = ExchangeRateText.Implied(Account.Currency, debited, Balance.Currency, credited, BaseCurrency);
+            rate = text.Length == 0 ? null : text;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        error = null;
+        if (Balance is null)
+            return;
+
+        if (!MoneyParser.TryParse(debitedText, out var debited, out var parseError)
+            || !MoneyParser.TryParse(creditedText, out var credited, out parseError))
+        {
+            error = parseError;
+            return;
+        }
+
+        try
+        {
+            await CardService.PayAsync(new CreditCardPaymentInput
+            {
+                CreditCardBalanceId = Balance.Id,
+                FromAccountId = accountId,
+                AmountDebited = debited,
+                AmountCredited = credited,
+                Date = date
+            });
+            await OnSaved.InvokeAsync("Pago registrado.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

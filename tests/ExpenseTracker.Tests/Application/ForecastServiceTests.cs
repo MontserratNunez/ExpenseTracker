@@ -54,7 +54,7 @@ public class ForecastServiceTests
         _currency = new CurrencyService(_settings, _rates, _dates);
         _income = new IncomeService(_sources, _incomes, _plans, _accounts, _skipped, _currency, _dates);
         var ledger = new MonthlyLedgerService(_expenses, _recurring, _debts, _currency, _dates);
-        _expenseService = new ExpenseService(_expenses, _categories, _accounts, _recurring, _currency, ledger, _dates);
+        _expenseService = new ExpenseService(_expenses, _categories, _accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), _recurring, _currency, ledger, _dates);
         _debtService = new DebtService(_debts, _currency, _dates);
         _budget = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
         _service = new ForecastService(_expenses, _recurring, _debts, _categories, _currency, _budget, _income, _dates);

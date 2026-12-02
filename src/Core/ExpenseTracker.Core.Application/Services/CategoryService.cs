@@ -51,6 +51,7 @@ public class CategoryService
     public async Task<CategoryDto> UpdateAsync(int id, CategoryInput input)
     {
         var entity = await GetOrThrowAsync(id);
+        EnsureNotSystem(entity);
         entity.Name = await ValidateAsync(input, currentId: id);
         entity.Color = input.Color;
         entity.Icon = NormalizeIcon(input.Icon);
@@ -62,6 +63,7 @@ public class CategoryService
     public async Task SetActiveAsync(int id, bool isActive)
     {
         var entity = await GetOrThrowAsync(id);
+        EnsureNotSystem(entity);
         if (entity.IsActive == isActive)
             return;
 
@@ -76,6 +78,7 @@ public class CategoryService
     public async Task<bool> DeleteAsync(int id)
     {
         var entity = await GetOrThrowAsync(id);
+        EnsureNotSystem(entity);
 
         if (await IsInUseAsync(id))
         {
@@ -85,6 +88,12 @@ public class CategoryService
 
         await _categories.DeleteAsync(entity);
         return true;
+    }
+
+    private static void EnsureNotSystem(Category category)
+    {
+        if (category.IsSystem)
+            throw new InvalidOperationException($"«{category.Name}» es una categoría del sistema: no se puede cambiar ni eliminar.");
     }
 
     private async Task<bool> IsInUseAsync(int categoryId)
@@ -126,6 +135,7 @@ public class CategoryService
         Name = c.Name,
         Color = c.Color,
         Icon = c.Icon,
-        IsActive = c.IsActive
+        IsActive = c.IsActive,
+        IsSystem = c.IsSystem
     };
 }

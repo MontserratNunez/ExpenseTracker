@@ -61,6 +61,7 @@ public class LedgerItem
 
     public PaymentMethod PaymentMethod { get; set; }
     public int? AccountId { get; set; }
+    public int? CreditCardBalanceId { get; set; }
     public bool IsRefund { get; set; }
     public bool IsExtraordinary { get; set; }
 

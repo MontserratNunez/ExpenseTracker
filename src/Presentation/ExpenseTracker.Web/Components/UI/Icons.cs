@@ -28,6 +28,9 @@ public static class Icons
     public const string BankAccount = "bank2";
     public const string Cash = "cash";
     public const string Transfer = "arrow-left-right";
+    public const string CreditCard = "credit-card";
+    public const string PayCard = "arrow-down-left";
+    public const string Fee = "percent";
     public const string Adjust = "sliders";
     public const string Deposit = "box-arrow-in-down";
     public const string Withdraw = "box-arrow-up";

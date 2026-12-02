@@ -1,0 +1,340 @@
+@page "/tarjetas/{id:int}"
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.CreditCards
+@using ExpenseTracker.Core.Application.DTOs.Settings
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject CreditCardService CardService
+@inject AccountService AccountService
+@inject CategoryService CategoryService
+@inject CurrencyService CurrencyService
+
+<PageTitle>@(card?.Name ?? "Tarjeta") · Expense Tracker</PageTitle>
+
+<p class="debt-back"><a href="/tarjetas"><AppIcon Name="@Icons.Previous" Size="14" /> Volver a tarjetas</a></p>
+
+<ErrorAlert @bind-Message="error" />
+<SuccessToast Message="@message" />
+
+@if (loading)
+{
+    <Skeleton Lines="4" Height="3rem" />
+}
+else if (card is null)
+{
+    <EmptyState Icon="@Icons.CreditCard" Title="La tarjeta no existe" Description="Puede que se haya eliminado." />
+}
+else
+{
+    <PageHeader Title="@card.Name">
+        <Actions>
+            <AppButton Icon="@Icons.PayCard" OnClick="StartPay" Disabled="@(!card.IsActive || Balance is null || Balance.Debt <= 0)">Pagar</AppButton>
+            <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Fee" OnClick="() => StartCharge(false)" Disabled="@(!card.IsActive || Balance is null)">Registrar cargo del banco</AppButton>
+            <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.TrendDown" OnClick="() => StartCharge(true)" Disabled="@(!card.IsActive || Balance is null)">Devolución</AppButton>
+            <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Edit" OnClick="StartEdit">Configuración</AppButton>
+        </Actions>
+    </PageHeader>
+
+    <div class="debt-badges">
+        @if (!string.IsNullOrWhiteSpace(card.Issuer))
+        {
+            <Badge Tone="Badge.BadgeTone.Gray" Icon="@Icons.BankAccount">@card.Issuer</Badge>
+        }
+        <Badge Tone="Badge.BadgeTone.Gray" Icon="@Icons.Calendar">Corte el @card.StatementDay · Paga el @card.DueDay</Badge>
+        @if (!card.IsActive)
+        {
+            <Badge Tone="Badge.BadgeTone.Gray">Inactiva</Badge>
+        }
+    </div>
+
+    @if (card.Balances.Count > 1)
+    {
+        <div class="tabs" role="tablist" aria-label="Moneda del saldo">
+            @foreach (var balance in card.Balances)
+            {
+                var b = balance;
+                <button type="button" role="tab" class="tabs__tab @(b.Id == Balance?.Id ? "tabs__tab--active" : null)"
+                        aria-selected="@(b.Id == Balance?.Id ? "true" : "false")" @onclick="() => ChooseBalanceAsync(b)">@b.Currency</button>
+            }
+        </div>
+    }
+
+    @if (Balance is { } balanceNow)
+    {
+        @if (balanceNow.Alerts.Contains(CardAlert.PaymentOverdue))
+        {
+            <InlineAlert Tone="InlineAlert.AlertTone.Danger">
+                Pasó la fecha límite y falta pagar el saldo al corte. Es probable que el banco cobre intereses.
+                Regístralos cuando llegue el estado de cuenta.
+            </InlineAlert>
+        }
+        @if (balanceNow.Alerts.Contains(CardAlert.OverAllowance))
+        {
+            <InlineAlert Tone="InlineAlert.AlertTone.Danger">La deuda pasó el límite y también el sobregiro que permite el banco.</InlineAlert>
+        }
+        else if (balanceNow.Alerts.Contains(CardAlert.OverLimit))
+        {
+            <InlineAlert Tone="InlineAlert.AlertTone.Warning">La deuda está por encima del límite de la tarjeta.</InlineAlert>
+        }
+
+        <div class="account-summary">
+            <StatCard Label="@($"Deuda ({balanceNow.Currency})")" Amount="balanceNow.Debt" Currency="balanceNow.Currency" Large="true" Tone="StatCard.StatTone.Spent">
+                <p class="plan-note">Disponible: <MoneyText Amount="balanceNow.Available" Currency="balanceNow.Currency" /> · @balanceNow.Utilization.ToString("P0") del límite</p>
+            </StatCard>
+            <StatCard Label="Por pagar del último corte" Amount="balanceNow.ToPay" Currency="balanceNow.Currency" Large="true">
+                <p class="plan-note" id="card-cut-summary">
+                    Saldo al corte del @UiLabels.ShortDate(balanceNow.LastStatementDate): <MoneyText Amount="balanceNow.StatementBalance" Currency="balanceNow.Currency" />
+                    · Pagado: <MoneyText Amount="balanceNow.PaidSinceStatement" Currency="balanceNow.Currency" />
+                    · Límite de pago: @UiLabels.ShortDate(balanceNow.DueDate)
+                    @if (balanceNow.MinimumPayment is { } minimum)
+                    {
+                        <text> · Mínimo: </text><MoneyText Amount="minimum" Currency="balanceNow.Currency" />
+                    }
+                </p>
+            </StatCard>
+            <StatCard Label="Consumo del ciclo en curso" Amount="balanceNow.CycleSpending" Currency="balanceNow.Currency" Large="true">
+                <p class="plan-note">Se paga con el corte del @UiLabels.ShortDate(balanceNow.NextStatementDate).</p>
+            </StatCard>
+        </div>
+
+        <div class="account-card__badges"><CardAlerts Balance="balanceNow" /></div>
+
+        @if (cycle is not null)
+        {
+            <section class="statement" aria-labelledby="cycle-title">
+                <div class="statement__head">
+                    <h2 id="cycle-title">
+                        @(cycle.IsCurrent ? "Ciclo en curso" : "Ciclo cerrado"):
+                        @UiLabels.ShortDate(cycle.PreviousStatementDate.AddDays(1)) – @UiLabels.ShortDate(cycle.StatementDate)
+                    </h2>
+                    <div class="cycle-nav">
+                        <AppButton Variant="AppButton.ButtonVariant.Ghost" Size="AppButton.ButtonSize.Sm" Icon="@Icons.Previous" AriaLabel="Ciclo anterior"
+                                   OnClick="() => MoveCycleAsync(cycle.PreviousStatementDate)" Disabled="@(!cycle.HasPrevious)" />
+                        <AppButton Variant="AppButton.ButtonVariant.Ghost" Size="AppButton.ButtonSize.Sm" Icon="@Icons.Next" AriaLabel="Ciclo siguiente"
+                                   OnClick="() => MoveCycleAsync(NextStatement)" Disabled="@cycle.IsCurrent" />
+                    </div>
+                </div>
+                <p class="text-muted" id="cycle-due">
+                    @(cycle.IsCurrent ? "Se paga antes del" : "Se pagaba antes del") @UiLabels.ShortDate(cycle.DueDate) @cycle.DueDate.Year
+                </p>
+
+                @if (cycle.Movements.Count == 0)
+                {
+                    <p class="home-section__empty">No hay movimientos en este ciclo.</p>
+                }
+                else
+                {
+                    <ul class="statement__list">
+                        @foreach (var movement in cycle.Movements)
+                        {
+                            var m = movement;
+                            <li class="statement__row">
+                                <span class="statement__date">@UiLabels.ShortDate(m.Date) @m.Date.Year</span>
+                                <span class="statement__what">
+                                    <AppIcon Name="@KindIcon(m.Kind)" Size="14" />
+                                    <span>
+                                        @KindText(m.Kind)@(m.Kind == CardMovementKind.Opening ? "" : $": {m.Description}")
+                                        @if (m.AmountDebited is { } debited && m.AccountCurrency is { } accountCurrency)
+                                        {
+                                            <span class="text-muted statement__other">
+                                                (<MoneyText Amount="debited" Currency="accountCurrency" /> · tasa @m.RateApplied?.ToString("0.####"))
+                                            </span>
+                                        }
+                                        @if (!string.IsNullOrEmpty(m.AccountName))
+                                        {
+                                            <span class="text-muted statement__other"> desde @m.AccountName</span>
+                                        }
+                                    </span>
+                                </span>
+                                <span class="statement__amount @(m.Amount < 0 ? "statement__amount--in" : "statement__amount--out")">
+                                    @(m.Amount < 0 ? "−" : "+")<MoneyText Amount="Math.Abs(m.Amount)" Currency="cycle.Currency" />
+                                </span>
+                                <span class="statement__balance"></span>
+                                <span class="statement__menu">
+                                    @if (m.Kind == CardMovementKind.Payment)
+                                    {
+                                        <DropdownMenu AriaLabel="@($"Acciones del pago del {m.Date:d}")" Items="PaymentMenu(m)" />
+                                    }
+                                </span>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+        }
+    }
+}
+
+<CreditCardForm Visible="showForm" Card="card" BaseCurrency="baseCurrency" OnSaved="SavedAsync" OnCancel="() => showForm = false" />
+
+<CardPaymentForm Visible="showPay" Card="card" Balance="Balance" Accounts="activeAccounts" BaseCurrency="baseCurrency"
+                 OnSaved="SavedAsync" OnCancel="() => showPay = false" />
+
+<CardChargeForm Visible="showCharge" Refund="isRefund" Balance="Balance" Categories="categories" OnSaved="SavedAsync" OnCancel="() => showCharge = false" />
+
+<ConfirmDialog @bind-Visible="confirmDelete" Title="Eliminar pago" Message="Se eliminará el pago: la deuda y el saldo de la cuenta se recalculan."
+               ConfirmText="Eliminar" OnConfirm="DeletePaymentAsync" />
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    /// <summary>"?moneda=USD" opens the tab of that currency.</summary>
+    [Parameter, SupplyParameterFromQuery(Name = "moneda")]
+    public string? Currency { get; set; }
+
+    private bool loading = true;
+    private string? error;
+    private string? message;
+
+    private Currency baseCurrency = Core.Domain.Enums.Currency.DOP;
+    private CreditCardDto? card;
+    private int? balanceId;
+    private CardCycleDto? cycle;
+    private List<AccountDto> activeAccounts = new();
+    private List<CategoryDto> categories = new();
+
+    private bool showForm;
+    private bool showPay;
+    private bool showCharge;
+    private bool isRefund;
+    private bool confirmDelete;
+    private CardMovementDto? deleting;
+
+    private CreditCardBalanceDto? Balance => card?.Balances.FirstOrDefault(b => b.Id == balanceId) ?? card?.Balances.FirstOrDefault();
+
+    // The cut that closes the cycle after the one shown.
+    private DateOnly NextStatement => cycle is null || card is null
+        ? default
+        : ExpenseTracker.Core.Domain.Helpers.CreditCardCycle.Next(cycle.StatementDate, card.StatementDay);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        loading = true;
+        await RunAsync(async () =>
+        {
+            await LoadAsync();
+            if (Enum.TryParse<Currency>(Currency, ignoreCase: true, out var wanted))
+                balanceId = card?.Balances.FirstOrDefault(b => b.Currency == wanted)?.Id ?? balanceId;
+            await LoadCycleAsync(null);
+        });
+        loading = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
+        activeAccounts = (await AccountService.ListAsync()).Where(a => a.IsActive).ToList();
+        categories = await CategoryService.ListAsync();
+        card = await CardService.GetByIdAsync(Id);
+        balanceId ??= card?.Balances.FirstOrDefault()?.Id;
+    }
+
+    private async Task LoadCycleAsync(DateOnly? statement)
+    {
+        cycle = Balance is { } balance ? await CardService.GetCycleAsync(balance.Id, statement) : null;
+    }
+
+    private Task ChooseBalanceAsync(CreditCardBalanceDto balance)
+    {
+        balanceId = balance.Id;
+        return RunAsync(() => LoadCycleAsync(null));
+    }
+
+    private Task MoveCycleAsync(DateOnly statement) => RunAsync(() => LoadCycleAsync(statement));
+
+    private static string KindIcon(CardMovementKind kind) => kind switch
+    {
+        CardMovementKind.Opening => Icons.CreditCard,
+        CardMovementKind.Charge => Icons.Fee,
+        CardMovementKind.Refund => Icons.TrendDown,
+        CardMovementKind.Payment => Icons.PayCard,
+        _ => Icons.Expenses
+    };
+
+    private static string KindText(CardMovementKind kind) => kind switch
+    {
+        CardMovementKind.Opening => "Deuda inicial",
+        CardMovementKind.Charge => "Cargo del banco",
+        CardMovementKind.Refund => "Devolución",
+        CardMovementKind.Payment => "Pago",
+        _ => "Compra"
+    };
+
+    private IReadOnlyList<DropdownMenuItem> PaymentMenu(CardMovementDto m) => new[]
+    {
+        new DropdownMenuItem("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => AskDelete(m)), danger: true)
+    };
+
+    private void StartPay()
+    {
+        Clear();
+        showPay = true;
+    }
+
+    private void StartCharge(bool refund)
+    {
+        Clear();
+        isRefund = refund;
+        showCharge = true;
+    }
+
+    private void StartEdit()
+    {
+        Clear();
+        showForm = true;
+    }
+
+    private void AskDelete(CardMovementDto m)
+    {
+        Clear();
+        deleting = m;
+        confirmDelete = true;
+    }
+
+    private async Task DeletePaymentAsync()
+    {
+        if (deleting is null)
+            return;
+
+        await RunAsync(async () =>
+        {
+            await CardService.DeletePaymentAsync(deleting.MovementId);
+            message = "Pago eliminado.";
+            await LoadAsync();
+            await LoadCycleAsync(cycle?.StatementDate);
+        });
+    }
+
+    private async Task SavedAsync(string text)
+    {
+        showForm = false;
+        showPay = false;
+        showCharge = false;
+        message = text;
+        await RunAsync(async () =>
+        {
+            await LoadAsync();
+            await LoadCycleAsync(cycle?.IsCurrent == false ? cycle.StatementDate : null);
+        });
+    }
+
+    private void Clear()
+    {
+        error = null;
+        message = null;
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

@@ -1,4 +1,5 @@
 @using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.CreditCards
 @using ExpenseTracker.Core.Application.DTOs.Expenses
 @using ExpenseTracker.Core.Application.DTOs.Settings
 @using ExpenseTracker.Core.Domain.Enums
@@ -40,9 +41,34 @@
                             @onclick="() => ChooseMethod(PaymentMethod.Cash)">
                         <AppIcon Name="@Icons.Cash" Size="16" /> Efectivo
                     </button>
+                    @if (CardChoices.Count > 0 || Model.PaymentMethod == PaymentMethod.CreditCard)
+                    {
+                        <button type="button" class="origin-choice__button" aria-pressed="@(Model.PaymentMethod == PaymentMethod.CreditCard ? "true" : "false")"
+                                @onclick="() => ChooseMethod(PaymentMethod.CreditCard)">
+                            <AppIcon Name="@Icons.CreditCard" Size="16" /> Tarjeta
+                        </button>
+                    }
                 </div>
             </fieldset>
 
+            @if (Model.PaymentMethod == PaymentMethod.CreditCard)
+            {
+                <AppSelect TValue="int?" Label="Tarjeta" @bind-Value="Model.CreditCardBalanceId">
+                    @foreach (var choice in CardChoices)
+                    {
+                        <option value="@choice.Balance.Id">@choice.Card.Name (@choice.Balance.Currency)</option>
+                    }
+                </AppSelect>
+
+                @if (CardBalance is { } balance && balance.Currency != Model.Currency)
+                {
+                    <MoneyInput Label="@($"Monto cobrado ({balance.Currency})")" @bind-Amount="ChargedValue" Currency="balance.Currency"
+                                ShowCurrencySelector="false"
+                                Hint="Lo que te cargó la tarjeta. Si lo dejas vacío se estima con la tasa." />
+                }
+            }
+            else
+            {
             <AppSelect TValue="int?" Label="@(Model.PaymentMethod == PaymentMethod.Cash ? "Efectivo en" : "Cuenta")" @bind-Value="Model.AccountId">
                 @if (Choices.Count == 0)
                 {
@@ -59,6 +85,7 @@
                 <MoneyInput Label="@($"Monto cobrado ({account.Currency})")" @bind-Amount="ChargedValue" Currency="account.Currency"
                             ShowCurrencySelector="false"
                             Hint="Lo que te cobró la cuenta. Si lo dejas vacío se estima con la tasa." />
+            }
             }
 
             <AppToggle Label="Gasto extraordinario" @bind-Value="Model.IsExtraordinary"
@@ -107,6 +134,10 @@
     [Parameter]
     public List<AccountDto> Accounts { get; set; } = new();
 
+    /// <summary>Active cards to choose from.</summary>
+    [Parameter]
+    public List<CreditCardDto> Cards { get; set; } = new();
+
     [Parameter]
     public string? Error { get; set; }
 
@@ -123,6 +154,13 @@
 
     private List<AccountDto> Choices => Accounts.Where(a => a.AccountType == WantedType).ToList();
 
+    // One choice per currency of every active card (the card of the expense stays even when it was deactivated).
+    private List<(CreditCardDto Card, CreditCardBalanceDto Balance)> CardChoices
+        => Cards.Where(c => c.IsActive || c.Balances.Any(b => b.Id == Model.CreditCardBalanceId))
+            .SelectMany(c => c.Balances.Select(b => (Card: c, Balance: b))).ToList();
+
+    private CreditCardBalanceDto? CardBalance => CardChoices.Select(c => c.Balance).FirstOrDefault(b => b.Id == Model.CreditCardBalanceId);
+
     private AccountDto? Account => Accounts.FirstOrDefault(a => a.Id == Model.AccountId);
 
     // The charged amount is optional: empty means "estimate it".
@@ -135,6 +173,16 @@
     private void ChooseMethod(PaymentMethod method)
     {
         Model.PaymentMethod = method;
+        if (method == PaymentMethod.CreditCard)
+        {
+            Model.AccountId = null;
+            Model.ChargedAmount = null;
+            if (CardBalance is null)
+                Model.CreditCardBalanceId = CardChoices.FirstOrDefault().Balance?.Id;
+            return;
+        }
+
+        Model.CreditCardBalanceId = null;
         if (Account?.AccountType != WantedType)
             Model.AccountId = Choices.FirstOrDefault()?.Id;
     }

@@ -14,6 +14,7 @@ public class ExpenseDto
     public int CategoryId { get; set; }
     public PaymentMethod PaymentMethod { get; set; }
     public int? AccountId { get; set; }
+    public int? CreditCardBalanceId { get; set; }
     public decimal? ChargedAmount { get; set; }
     public int? RecurringExpenseId { get; set; }
     public DateOnly? OccurrenceDate { get; set; }

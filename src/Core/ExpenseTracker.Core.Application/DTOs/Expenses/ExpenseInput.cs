@@ -31,6 +31,9 @@ public class ExpenseInput
     /// <summary>The bank account or the cash.</summary>
     public int? AccountId { get; set; }
 
+    /// <summary>The balance of the credit card it is charged to, when it is paid with a card.</summary>
+    public int? CreditCardBalanceId { get; set; }
+
     /// <summary>What the account was charged when its currency is not the one of the purchase. Empty: it is estimated.</summary>
     public decimal? ChargedAmount { get; set; }
 

@@ -1,0 +1,234 @@
+@page "/tarjetas"
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.CreditCards
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject CreditCardService CardService
+@inject AccountService AccountService
+@inject CurrencyService CurrencyService
+
+<PageTitle>Tarjetas · Expense Tracker</PageTitle>
+
+<PageHeader Title="Tarjetas de crédito">
+    <Actions>
+        <AppButton Icon="@Icons.Add" OnClick="StartCreate" Disabled="@loading">Nueva tarjeta</AppButton>
+    </Actions>
+</PageHeader>
+
+<ErrorAlert @bind-Message="error" />
+<SuccessToast Message="@message" />
+
+@if (loading)
+{
+    <Skeleton Lines="4" Height="3rem" />
+}
+else
+{
+    @if (summary is not null && cards.Count > 0)
+    {
+        <div class="account-summary">
+            <StatCard Label="Total adeudado en tarjetas" Amount="summary.TotalDebtInBase" Currency="baseCurrency" Large="true" Tone="StatCard.StatTone.Committed" />
+        </div>
+    }
+
+    @if (cards.Count == 0)
+    {
+        <EmptyState Icon="@Icons.CreditCard" Title="Aún no tienes tarjetas" Description="Agrega tus tarjetas para saber cuánto debes, cuándo pagar y cuánto te queda disponible.">
+            <Action><AppButton Icon="@Icons.Add" OnClick="StartCreate">Nueva tarjeta</AppButton></Action>
+        </EmptyState>
+    }
+
+    <div class="card-grid">
+        @foreach (var card in cards)
+        {
+            var c = card;
+            <article class="card-app credit-card @(c.IsActive ? null : "account-card--inactive")" aria-labelledby="card-title-@c.Id">
+                <header class="credit-card__head">
+                    <span class="credit-card__chip" aria-hidden="true"><AppIcon Name="@Icons.CreditCard" Size="22" /></span>
+                    <div class="credit-card__title">
+                        <h2 id="card-title-@c.Id"><a href="/tarjetas/@c.Id">@c.Name</a></h2>
+                        @if (!string.IsNullOrWhiteSpace(c.Issuer))
+                        {
+                            <p class="text-muted">@c.Issuer</p>
+                        }
+                    </div>
+                    @if (!c.IsActive)
+                    {
+                        <Badge Tone="Badge.BadgeTone.Gray">Inactiva</Badge>
+                    }
+                    <DropdownMenu AriaLabel="@($"Acciones de {c.Name}")" Items="Menu(c)" />
+                </header>
+
+                @foreach (var balance in c.Balances)
+                {
+                    var b = balance;
+                    <section class="credit-card__balance" aria-label="Saldo en @b.Currency">
+                        <div class="credit-card__figures">
+                            <div>
+                                <span class="credit-card__label">Deuda (@b.Currency)</span>
+                                <strong class="credit-card__debt"><MoneyText Amount="b.Debt" Currency="b.Currency" /></strong>
+                            </div>
+                            <div>
+                                <span class="credit-card__label">Disponible</span>
+                                <span><MoneyText Amount="b.Available" Currency="b.Currency" /></span>
+                            </div>
+                        </div>
+
+                        <ProgressBar Percent="@(b.Utilization * 100)" ColorVar="@UtilizationColor(b)" Height="8"
+                                     Label="@($"Utilización de la tarjeta {c.Name} en {b.Currency}: {b.Utilization:P0}")" />
+                        <p class="credit-card__use text-muted">@b.Utilization.ToString("P0") del límite de <MoneyText Amount="b.CreditLimit" Currency="b.Currency" /></p>
+
+                        <p class="credit-card__due" id="card-due-@b.Id">
+                            Corte @UiLabels.ShortDate(b.LastStatementDate) ·
+                            @if (b.ToPay > 0)
+                            {
+                                <text>Paga antes del @UiLabels.ShortDate(b.DueDate): <strong><MoneyText Amount="b.ToPay" Currency="b.Currency" /></strong></text>
+                            }
+                            else
+                            {
+                                <text>Nada por pagar del último corte.</text>
+                            }
+                        </p>
+
+                        <div class="account-card__badges"><CardAlerts Balance="b" /></div>
+
+                        <div class="credit-card__actions">
+                            <AppButton Icon="@Icons.PayCard" Size="AppButton.ButtonSize.Sm" OnClick="() => StartPay(c, b)"
+                                       AriaLabel="@($"Pagar {c.Name} en {b.Currency}")" Disabled="@(!c.IsActive || b.Debt <= 0)">Pagar</AppButton>
+                            <a class="btn-app btn-app--secondary btn-app--sm" href="/tarjetas/@c.Id?moneda=@b.Currency">Ver</a>
+                        </div>
+                    </section>
+                }
+            </article>
+        }
+    </div>
+}
+
+<CreditCardForm Visible="showForm" Card="editing" BaseCurrency="baseCurrency" OnSaved="SavedAsync" OnCancel="() => showForm = false" />
+
+<CardPaymentForm Visible="showPay" Card="paying" Balance="payingBalance" Accounts="activeAccounts" BaseCurrency="baseCurrency"
+                 OnSaved="SavedAsync" OnCancel="() => showPay = false" />
+
+<ConfirmDialog @bind-Visible="confirmDelete" Title="Eliminar tarjeta" Message="@($"¿Eliminar la tarjeta «{deleting?.Name}»?")"
+               ConfirmText="Eliminar" OnConfirm="DeleteAsync" />
+
+@code {
+    private bool loading = true;
+    private string? error;
+    private string? message;
+
+    private Currency baseCurrency = Currency.DOP;
+    private List<CreditCardDto> cards = new();
+    private List<AccountDto> activeAccounts = new();
+    private CreditCardsSummaryDto? summary;
+
+    private bool showForm;
+    private CreditCardDto? editing;
+    private bool showPay;
+    private CreditCardDto? paying;
+    private CreditCardBalanceDto? payingBalance;
+    private bool confirmDelete;
+    private CreditCardDto? deleting;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RunAsync(LoadAsync);
+        loading = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
+        cards = await CardService.ListAsync();
+        activeAccounts = (await AccountService.ListAsync()).Where(a => a.IsActive).ToList();
+
+        // The total needs rates; a missing one must not hide the cards.
+        try
+        {
+            summary = await CardService.GetSummaryAsync();
+        }
+        catch (InvalidOperationException ex)
+        {
+            summary = null;
+            error = ex.Message;
+        }
+    }
+
+    private static string UtilizationColor(CreditCardBalanceDto b)
+        => b.Debt > b.CreditLimit ? "--color-spent" : b.Utilization >= 0.7m ? "--color-warning" : "--color-available";
+
+    private IReadOnlyList<DropdownMenuItem> Menu(CreditCardDto c) => new[]
+    {
+        new DropdownMenuItem("Editar", Icons.Edit, EventCallback.Factory.Create(this, () => StartEdit(c))),
+        new DropdownMenuItem("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => AskDelete(c)), danger: true, disabled: c.HasMovements)
+    };
+
+    private void StartCreate()
+    {
+        Clear();
+        editing = null;
+        showForm = true;
+    }
+
+    private void StartEdit(CreditCardDto c)
+    {
+        Clear();
+        editing = c;
+        showForm = true;
+    }
+
+    private void StartPay(CreditCardDto c, CreditCardBalanceDto b)
+    {
+        Clear();
+        paying = c;
+        payingBalance = b;
+        showPay = true;
+    }
+
+    private void AskDelete(CreditCardDto c)
+    {
+        Clear();
+        deleting = c;
+        confirmDelete = true;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (deleting is null)
+            return;
+
+        await RunAsync(async () =>
+        {
+            await CardService.DeleteAsync(deleting.Id);
+            message = "Tarjeta eliminada.";
+            await LoadAsync();
+        });
+    }
+
+    private async Task SavedAsync(string text)
+    {
+        showForm = false;
+        showPay = false;
+        message = text;
+        await RunAsync(LoadAsync);
+    }
+
+    private void Clear()
+    {
+        error = null;
+        message = null;
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

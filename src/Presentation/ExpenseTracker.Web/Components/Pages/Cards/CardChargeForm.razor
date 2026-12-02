@@ -1,0 +1,136 @@
+@using ExpenseTracker.Core.Application.DTOs.CreditCards
+@using ExpenseTracker.Core.Application.DTOs.Expenses
+@using ExpenseTracker.Core.Application.DTOs.Settings
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@inject CreditCardService CardService
+@inject ExpenseService ExpenseService
+@inject IDateProvider DateProvider
+
+@* What the bank charges (interest, fees, insurance) or gives back (a refund). Both are real movements of the card. *@
+<AppModal IsOpen="Visible" Title="@(Refund ? "Registrar devolución" : "Registrar cargo del banco")" OnClose="OnCancel">
+    <ChildContent>
+        <ErrorAlert Message="@error" />
+
+        @if (!Refund)
+        {
+            <p class="form-field__hint">Intereses, comisiones o seguros que cobró el banco. Cuentan como gasto en «Costos financieros».</p>
+        }
+
+        <div class="form-field">
+            <label class="form-field__label" for="charge-name">@(Refund ? "Descripción" : "Qué cobró")</label>
+            <input id="charge-name" class="field" maxlength="100" @bind="name" @bind:event="oninput" />
+        </div>
+        <div class="form-field">
+            <label class="form-field__label" for="charge-amount">Monto (@Balance?.Currency)</label>
+            <input id="charge-amount" class="field" inputmode="decimal" placeholder="0.00" @bind="amountText" @bind:event="oninput" />
+        </div>
+        @if (Refund)
+        {
+            <div class="form-field">
+                <label class="form-field__label" for="charge-category">Categoría</label>
+                <select id="charge-category" class="field" @bind="categoryId">
+                    <option value="0">Seleccione...</option>
+                    @foreach (var category in Categories.Where(c => c.IsActive && !c.IsSystem))
+                    {
+                        <option value="@category.Id">@category.Name</option>
+                    }
+                </select>
+            </div>
+        }
+        <div class="form-field">
+            <label class="form-field__label" for="charge-date">Fecha</label>
+            <input id="charge-date" type="date" class="field" max="@DateProvider.Today.ToString("yyyy-MM-dd")" @bind="date" />
+        </div>
+    </ChildContent>
+    <Footer>
+        <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => OnCancel.InvokeAsync()">Cancelar</AppButton>
+        <AppButton OnClick="SaveAsync">Guardar</AppButton>
+    </Footer>
+</AppModal>
+
+@code {
+    [Parameter]
+    public bool Visible { get; set; }
+
+    /// <summary>True registers a refund; false, a charge of the bank.</summary>
+    [Parameter]
+    public bool Refund { get; set; }
+
+    [Parameter]
+    public CreditCardBalanceDto? Balance { get; set; }
+
+    [Parameter]
+    public List<CategoryDto> Categories { get; set; } = new();
+
+    [Parameter]
+    public EventCallback<string> OnSaved { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private string name = string.Empty;
+    private string amountText = string.Empty;
+    private int categoryId;
+    private DateOnly date;
+    private string? error;
+    private bool wasVisible;
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && !wasVisible)
+        {
+            error = null;
+            name = Refund ? "Devolución" : "Intereses";
+            amountText = string.Empty;
+            categoryId = 0;
+            date = DateProvider.Today;
+        }
+
+        wasVisible = Visible;
+    }
+
+    private async Task SaveAsync()
+    {
+        error = null;
+        if (Balance is null)
+            return;
+        if (!MoneyParser.TryParse(amountText, out var amount, out var parseError))
+        {
+            error = parseError;
+            return;
+        }
+
+        try
+        {
+            if (Refund)
+            {
+                if (categoryId == 0)
+                    throw new ArgumentException("Seleccione una categoría.");
+
+                await ExpenseService.CreateAsync(new ExpenseInput
+                {
+                    Name = name,
+                    Amount = amount,
+                    Currency = Balance.Currency,
+                    CategoryId = categoryId,
+                    Date = date,
+                    PaymentMethod = Core.Domain.Enums.PaymentMethod.CreditCard,
+                    CreditCardBalanceId = Balance.Id,
+                    IsRefund = true
+                });
+            }
+            else
+            {
+                await CardService.ChargeAsync(new CardChargeInput { CreditCardBalanceId = Balance.Id, Name = name, Amount = amount, Date = date });
+            }
+
+            await OnSaved.InvokeAsync(Refund ? "Devolución registrada." : "Cargo registrado.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

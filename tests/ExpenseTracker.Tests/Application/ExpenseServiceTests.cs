@@ -45,7 +45,7 @@ public class ExpenseServiceTests
 
         _currency = new CurrencyService(_settings, _rates, _dates);
         var ledger = new MonthlyLedgerService(_expenses, _recurring, _debts, _currency, _dates);
-        _service = new ExpenseService(_expenses, _categories, _accounts, _recurring, _currency, ledger, _dates);
+        _service = new ExpenseService(_expenses, _categories, _accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), _recurring, _currency, ledger, _dates);
         _templates = new RecurringExpenseService(_recurring, _expenses, _skipped, _categories, _accounts, _currency, _dates);
     }
 

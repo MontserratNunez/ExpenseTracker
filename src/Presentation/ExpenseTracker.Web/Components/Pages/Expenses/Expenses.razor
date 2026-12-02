@@ -2,6 +2,7 @@
 @page "/gastos/{year:int}/{month:int}"
 @using ExpenseTracker.Core.Application.DTOs.Accounts
 @using ExpenseTracker.Core.Application.DTOs.Budget
+@using ExpenseTracker.Core.Application.DTOs.CreditCards
 @using ExpenseTracker.Core.Application.DTOs.Expenses
 @using ExpenseTracker.Core.Application.DTOs.Settings
 @using ExpenseTracker.Core.Application.Helpers
@@ -13,6 +14,7 @@
 @inject ExpenseService ExpenseService
 @inject RecurringExpenseService RecurringService
 @inject AccountService AccountService
+@inject CreditCardService CardService
 @inject AutoConfirmService AutoConfirm
 @inject CategoryService CategoryService
 @inject CurrencyService CurrencyService
@@ -174,7 +176,7 @@ else
 
 <ExpenseForm Visible="showForm" Title="@(editingId is not null ? "Editar gasto" : input.RecurringExpenseId is not null ? "Confirmar gasto" : "Nuevo gasto")"
              IsEditing="editingId is not null" ConfirmingText="@confirmingText"
-             Model="input" Categories="categories" Accounts="activeAccounts" Error="@formError"
+             Model="input" Categories="categories" Accounts="activeAccounts" Cards="cards" Error="@formError"
              OnSave="SaveAsync" OnCancel="CloseForm" OnDelete="AskDelete" />
 
 <ConfirmDialog @bind-Visible="confirmSavings" Title="Este gasto usa tu ahorro" Message="@savingsImpact.Warning"
@@ -222,6 +224,7 @@ else
     private List<CategoryDto> categories = new();
     private List<AccountDto> allAccounts = new();
     private List<AccountDto> activeAccounts = new();
+    private List<CreditCardDto> cards = new();
     private MonthExpensesDto? data;
     private int loadedYear;
     private int loadedMonth;
@@ -274,6 +277,8 @@ else
 
         if (originFilter.StartsWith("acc:", StringComparison.Ordinal))
             return item.AccountId.ToString() == originFilter[4..];
+        if (originFilter == "card")
+            return item.PaymentMethod == PaymentMethod.CreditCard;
 
         return item.PaymentMethod == (originFilter == "cash" ? PaymentMethod.Cash : PaymentMethod.BankAccount);
     }
@@ -330,6 +335,7 @@ else
         categories = await CategoryService.ListAsync();
         allAccounts = await AccountService.ListAsync();
         activeAccounts = allAccounts.Where(a => a.IsActive).ToList();
+        cards = await CardService.ListAsync();
         data = await ExpenseService.GetMonthAsync(CurrentYear, CurrentMonth);
     }
 
@@ -379,6 +385,7 @@ else
     {
         "bank" => "Cuentas de banco",
         "cash" => "Efectivo",
+        "card" => "Tarjetas",
         var f when f.StartsWith("acc:", StringComparison.Ordinal) => allAccounts.FirstOrDefault(a => a.Id.ToString() == f[4..])?.Name ?? "Origen",
         _ => "Origen"
     };
@@ -407,7 +414,8 @@ else
         {
             FilterItem("Todos los orígenes", originFilter == "all", () => originFilter = "all"),
             FilterItem("Cuentas de banco", originFilter == "bank", () => originFilter = "bank"),
-            FilterItem("Efectivo", originFilter == "cash", () => originFilter = "cash")
+            FilterItem("Efectivo", originFilter == "cash", () => originFilter = "cash"),
+            FilterItem("Tarjetas", originFilter == "card", () => originFilter = "card")
         };
         items.AddRange(allAccounts.Select(a =>
         {
@@ -437,6 +445,9 @@ else
         if (i.PaymentMethod is PaymentMethod.Unspecified && !i.IsExpected)
             return "Sin especificar";
 
+        if (i.PaymentMethod == PaymentMethod.CreditCard)
+            return cards.FirstOrDefault(c => c.Balances.Any(b => b.Id == i.CreditCardBalanceId))?.Name ?? "Tarjeta";
+
         var name = allAccounts.FirstOrDefault(a => a.Id == i.AccountId)?.Name;
         return name ?? (i.IsExpected ? "origen por elegir" : "Sin especificar");
     }
@@ -461,6 +472,10 @@ else
                 else if (i.IsRecurring && !i.IsExpected)
                 {
                     <Badge Tone="Badge.BadgeTone.Blue" Icon="@Icons.Recurring">Recurrente</Badge>
+                }
+                @if (i.PaymentMethod == PaymentMethod.CreditCard)
+                {
+                    <Badge Tone="Badge.BadgeTone.Gray" Icon="@Icons.CreditCard">Tarjeta</Badge>
                 }
                 @if (i.IsRefund)
                 {
@@ -705,6 +720,7 @@ else
         Date = expense.Date,
         PaymentMethod = expense.PaymentMethod,
         AccountId = expense.AccountId,
+        CreditCardBalanceId = expense.CreditCardBalanceId,
         ChargedAmount = expense.ChargedAmount,
         RecurringExpenseId = expense.RecurringExpenseId,
         OccurrenceDate = expense.OccurrenceDate,

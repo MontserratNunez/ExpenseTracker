@@ -36,7 +36,7 @@ public class SavingsReserveTests
         var accounts = FakeAccounts.WithCash();
         _income = new IncomeService(_sources, new FakeRepository<Income>(), _plans, accounts, new FakeRepository<SkippedOccurrence>(), currency, _dates);
         var ledger = new MonthlyLedgerService(expenses, recurring, new FakeDebtRepository(), currency, _dates);
-        _expenseService = new ExpenseService(expenses, categories, accounts, recurring, currency, ledger, _dates);
+        _expenseService = new ExpenseService(expenses, categories, accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), recurring, currency, ledger, _dates);
         _planService = new BudgetPlanService(_plans, categories, _sources, _income, _dates);
         _budget = new BudgetService(_plans, categories, expenses, ledger, _income, _dates);
         _impact = new SavingsImpactService(_budget, expenses, recurring, currency, _dates);

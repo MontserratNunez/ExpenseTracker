@@ -28,6 +28,11 @@ public class ExpenseConfiguration : IEntityTypeConfiguration<Expense>
             .HasForeignKey(e => e.AccountId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        builder.HasOne<CreditCardBalance>()
+            .WithMany()
+            .HasForeignKey(e => e.CreditCardBalanceId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         // The expenses an occurrence produced stay when its template is deleted: they are real.
         builder.HasOne<RecurringExpense>()
             .WithMany()

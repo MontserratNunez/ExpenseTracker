@@ -14,6 +14,7 @@ public class AccountBalanceService
     private readonly IRepository<AccountAdjustment> _adjustments;
     private readonly IRepository<Income> _incomes;
     private readonly IRepository<Expense> _expenses;
+    private readonly IRepository<CreditCardPayment> _cardPayments;
     private readonly IDateProvider _dateProvider;
 
     public AccountBalanceService(
@@ -22,6 +23,7 @@ public class AccountBalanceService
         IRepository<AccountAdjustment> adjustments,
         IRepository<Income> incomes,
         IRepository<Expense> expenses,
+        IRepository<CreditCardPayment> cardPayments,
         IDateProvider dateProvider)
     {
         _accounts = accounts;
@@ -29,6 +31,7 @@ public class AccountBalanceService
         _adjustments = adjustments;
         _incomes = incomes;
         _expenses = expenses;
+        _cardPayments = cardPayments;
         _dateProvider = dateProvider;
     }
 
@@ -40,7 +43,8 @@ public class AccountBalanceService
         var adjustments = await _adjustments.ListAsync();
         var incomes = await _incomes.ListAsync();
         var expenses = await _expenses.ListAsync(e => e.AccountId != null);
-        return Calculate(accounts, transfers, adjustments, incomes, expenses, date ?? _dateProvider.Today);
+        var payments = await _cardPayments.ListAsync();
+        return Calculate(accounts, transfers, adjustments, incomes, expenses, payments, date ?? _dateProvider.Today);
     }
 
     public async Task<decimal> GetBalanceAsync(int accountId, DateOnly? date = null)
@@ -53,11 +57,11 @@ public class AccountBalanceService
 
     /// <summary>
     /// Everything that moves an account, in one place for the statement to follow. An expense paid in cash or from a bank
-    /// takes money out (a refund gives it back); an income that arrived puts it in. Occurrences that are only expected move nothing.
+    /// takes money out (a refund gives it back); an income that arrived puts it in; paying a card takes out what was debited. Occurrences that are only expected move nothing.
     /// </summary>
     public static Dictionary<int, decimal> Calculate(
         IEnumerable<Account> accounts, IEnumerable<Transfer> transfers, IEnumerable<AccountAdjustment> adjustments,
-        IEnumerable<Income> incomes, IEnumerable<Expense> expenses, DateOnly date)
+        IEnumerable<Income> incomes, IEnumerable<Expense> expenses, IEnumerable<CreditCardPayment> cardPayments, DateOnly date)
     {
         var balances = accounts.ToDictionary(a => a.Id, a => a.OpeningBalance);
 
@@ -85,6 +89,12 @@ public class AccountBalanceService
         {
             if (balances.ContainsKey(expense.AccountId!.Value))
                 balances[expense.AccountId!.Value] += expense.AccountEffect;
+        }
+
+        foreach (var payment in cardPayments.Where(p => p.Date <= date))
+        {
+            if (balances.ContainsKey(payment.FromAccountId))
+                balances[payment.FromAccountId] -= payment.AmountDebited;
         }
 
         return balances;

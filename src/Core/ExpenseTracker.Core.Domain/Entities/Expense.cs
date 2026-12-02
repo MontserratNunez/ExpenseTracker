@@ -28,7 +28,7 @@ public class Expense : UserOwnedEntity
     /// <summary>The bank account or the cash it was paid from.</summary>
     public int? AccountId { get; set; }
 
-    /// <summary>The credit card balance it was charged to (cards arrive with phase 19).</summary>
+    /// <summary>The credit card balance it was charged to .</summary>
     public int? CreditCardBalanceId { get; set; }
 
     /// <summary>What the account was charged, in its own currency, when it is not the currency of the purchase.</summary>
@@ -55,4 +55,7 @@ public class Expense : UserOwnedEntity
 
     /// <summary>What it does to the balance of its account, in the account's currency.</summary>
     public decimal AccountEffect => (IsRefund ? 1m : -1m) * (ChargedAmount ?? Amount);
+
+    /// <summary>What it does to the debt of its card, in the currency of the card balance (a refund lowers it).</summary>
+    public decimal CardEffect => (IsRefund ? -1m : 1m) * (ChargedAmount ?? Amount);
 }

@@ -1,0 +1,29 @@
+@using ExpenseTracker.Core.Application.DTOs.CreditCards
+
+@* The alerts of a card balance: each one has an icon and words, never only a color. *@
+@foreach (var alert in Balance.Alerts)
+{
+    switch (alert)
+    {
+        case CardAlert.PaymentSoon:
+            <Badge Tone="Badge.BadgeTone.Amber" Icon="@Icons.Pending">Pago próximo</Badge>
+            break;
+        case CardAlert.PaymentOverdue:
+            <Badge Tone="Badge.BadgeTone.Red" Icon="@Icons.Deficit">Pago vencido</Badge>
+            break;
+        case CardAlert.HighUtilization:
+            <Badge Tone="Badge.BadgeTone.Amber" Icon="@Icons.AtRisk">Utilización alta</Badge>
+            break;
+        case CardAlert.OverLimit:
+            <Badge Tone="Badge.BadgeTone.Red" Icon="@Icons.Exceeded">Sobre el límite</Badge>
+            break;
+        case CardAlert.OverAllowance:
+            <Badge Tone="Badge.BadgeTone.Red" Icon="@Icons.Exceeded">Sobre el sobregiro</Badge>
+            break;
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public CreditCardBalanceDto Balance { get; set; } = new();
+}
