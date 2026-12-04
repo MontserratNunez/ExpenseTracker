@@ -1,4 +1,5 @@
 using ExpenseTracker.Core.Application.DTOs.Budget;
+using ExpenseTracker.Core.Application.DTOs.CreditCards;
 using ExpenseTracker.Core.Application.DTOs.Debts;
 using ExpenseTracker.Core.Application.DTOs.Expenses;
 using ExpenseTracker.Core.Application.DTOs.Goals;
@@ -41,6 +42,11 @@ public class DashboardServiceTests
     private readonly BudgetService _budget;
     private readonly GoalService _goalService;
     private readonly DashboardService _service;
+    private readonly FakeRepository<CreditCard> _cards = new();
+    private readonly FakeRepository<CreditCardBalance> _cardBalances = new();
+    private readonly FakeRepository<CreditCardPayment> _cardPayments = new();
+    private readonly CreditCardService _cardService;
+    private readonly PendingConfirmationService _pending;
 
     public DashboardServiceTests()
     {
@@ -58,13 +64,19 @@ public class DashboardServiceTests
         _currency = new CurrencyService(_settings, _rates, _dates);
         _income = new IncomeService(_sources, _incomes, _plans, _accounts, _skipped, _currency, _dates);
         var ledger = new MonthlyLedgerService(_expenses, _recurring, _debts, _currency, _dates);
-        _expenseService = new ExpenseService(_expenses, _categories, _accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), _recurring, _currency, ledger, _dates);
+        _expenseService = new ExpenseService(_expenses, _categories, _accounts, _cards, _cardBalances, _recurring, _currency, ledger, _dates);
         _debtService = new DebtService(_debts, FakeAccounts.WithCash(), _currency, _dates);
         _budget = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
-        var balances = new AccountBalanceService(_accounts, new FakeRepository<Transfer>(), new FakeRepository<AccountAdjustment>(), _incomes, _expenses, new FakeRepository<CreditCardPayment>(), _debts, _dates);
+        var balances = new AccountBalanceService(_accounts, new FakeRepository<Transfer>(), new FakeRepository<AccountAdjustment>(), _incomes, _expenses, _cardPayments, _debts, _dates);
         _goalService = new GoalService(_goals, new FakeRepository<GoalAccount>(), _accounts, _incomes, _expenses, _debts, ledger, _income, balances, _budget, _currency, _dates);
         var forecast = new ForecastService(_expenses, _recurring, _debts, _categories, _currency, _budget, _income, _dates);
-        _service = new DashboardService(_income, ledger, _budget, _goalService, forecast, _dates);
+        var accountService = new AccountService(_accounts, new FakeRepository<Transfer>(), new FakeRepository<AccountAdjustment>(), _incomes, _expenses,
+            _cardPayments, _cardBalances, _cards, _debts, _currency, _dates);
+        _cardService = new CreditCardService(_cards, _cardBalances, _cardPayments, _expenses, _accounts, _categories, _currency, _dates);
+        var money = new MoneyTodayService(accountService, balances, _cardService, _debts, _currency, _dates);
+        var recurringService = new RecurringExpenseService(_recurring, _expenses, _skipped, _categories, _accounts, _currency, _dates);
+        _pending = new PendingConfirmationService(ledger, _income, _expenseService, recurringService, _accounts, _currency, _dates);
+        _service = new DashboardService(_income, ledger, _budget, _goalService, forecast, money, _pending, _dates);
     }
 
     private Task AddIncomeAsync(decimal amount)
@@ -256,6 +268,148 @@ public class DashboardServiceTests
         await AddRecurringAsync("Luz", 1_300m, new DateOnly(2026, 1, 20), Frequency.Monthly, Services);
 
         Assert.Equal(1_300m, (await _service.GetAsync()).NextMonthEstimate);
+    }
+
+    // ---------- Savings reserve and real money ----------
+
+    private async Task<int> AddCardAsync()
+        => (await _cardService.CreateAsync(new CreditCardInput
+        {
+            Name = "Visa Banco X", Issuer = "Banco X", StatementDay = 15, DueDay = 20,
+            Balances = new List<CreditCardBalanceInput>
+            {
+                new() { Currency = Currency.DOP, CreditLimit = 50_000m, OpeningDate = new DateOnly(2026, 1, 1) }
+            }
+        })).Balances[0].Id;
+
+    private Task BuyWithCardAsync(int balanceId, decimal amount, DateOnly date)
+        => _expenseService.CreateAsync(new ExpenseInput
+        {
+            Name = "Compra", Amount = amount, CategoryId = Food, Date = date,
+            PaymentMethod = PaymentMethod.CreditCard, CreditCardBalanceId = balanceId
+        });
+
+    private async Task PlanWithReserveAsync(decimal income, decimal reserve)
+    {
+        await AddIncomeAsync(income);
+        _plans.Allocate(Food, 1_000m);
+        var plan = _plans.Items.Single();
+        plan.SavingsValue = reserve;
+    }
+
+    [Fact]
+    public async Task Reserve_CanSpendOnlyWhatDoesNotTouchTheSavings()
+    {
+        await PlanWithReserveAsync(30_000m, 5_000m);
+        await SpendAsync("Gastos", 24_000m, new DateOnly(2026, 11, 3));
+
+        var dashboard = await _service.GetAsync();
+
+        Assert.Equal(1_000m, dashboard.Free);
+        Assert.Equal(5_000m, dashboard.ReserveLeft);
+        Assert.Equal(0m, dashboard.UsedSavings);
+        Assert.Equal(dashboard.Income, dashboard.Spent + dashboard.Committed + dashboard.Free + dashboard.ReserveLeft);
+    }
+
+    [Fact]
+    public async Task Reserve_ShrinksWhenTheSpendingReachesIt()
+    {
+        await PlanWithReserveAsync(30_000m, 5_000m);
+        await SpendAsync("Gastos", 28_000m, new DateOnly(2026, 11, 3));
+
+        var dashboard = await _service.GetAsync();
+
+        Assert.Equal(0m, dashboard.Free);
+        Assert.Equal(3_000m, dashboard.UsedSavings);
+        Assert.Equal(2_000m, dashboard.ReserveLeft);
+        Assert.Equal(dashboard.Income, dashboard.Spent + dashboard.Committed + dashboard.Free + dashboard.ReserveLeft);
+    }
+
+    [Fact]
+    public async Task CardPurchase_RaisesSpentAndDebt_AndPayingTheCardKeepsTheRealAvailable()
+    {
+        var card = await AddCardAsync();
+        var before = (await _service.GetAsync()).Money!;
+
+        await BuyWithCardAsync(card, 3_000m, new DateOnly(2026, 11, 3));
+        var bought = await _service.GetAsync();
+
+        Assert.Equal(3_000m, bought.Spent);
+        Assert.Equal(3_000m, bought.Money!.CardDebt);
+        Assert.Equal(before.RealAvailable - 3_000m, bought.Money.RealAvailable);
+
+        await _cardService.PayAsync(new CreditCardPaymentInput
+        {
+            CreditCardBalanceId = card, FromAccountId = FakeAccounts.CashId, AmountDebited = 3_000m, Date = new DateOnly(2026, 11, 17)
+        });
+        var paid = await _service.GetAsync();
+
+        Assert.Equal(0m, paid.Money!.CardDebt);
+        Assert.Equal(bought.Money.RealAvailable, paid.Money.RealAvailable);
+        Assert.Equal(3_000m, paid.Spent);
+    }
+
+    [Fact]
+    public async Task Money_SplitsTheCardDebt_AndAnnouncesTheStatement()
+    {
+        var card = await AddCardAsync();
+        await BuyWithCardAsync(card, 2_000m, new DateOnly(2026, 11, 3));    // in the statement of the 15th
+        await BuyWithCardAsync(card, 500m, new DateOnly(2026, 11, 17));     // cycle in course
+
+        var dashboard = await _service.GetAsync();
+
+        Assert.Equal(2_500m, dashboard.Money!.CardDebt);
+        Assert.Equal(2_000m, dashboard.Money.CardAtCut);
+        Assert.Equal(500m, dashboard.Money.CardCycle);
+        var statement = Assert.Single(dashboard.UpcomingPayments, u => u.CardId is not null);
+        Assert.Equal(new DateOnly(2026, 11, 20), statement.Date);
+        Assert.Equal(2_000m, statement.Amount);
+    }
+
+    [Fact]
+    public async Task Commitments_IgnoreWhatWillBePaidWithCard()
+    {
+        await AddRecurringAsync("Luz", 1_300m, new DateOnly(2026, 1, 20), Frequency.Monthly, Services);
+        await _recurring.AddAsync(new RecurringExpense
+        {
+            Name = "Netflix", Amount = 600m, StartDate = new DateOnly(2026, 1, 25), CategoryId = Services,
+            Frequency = Frequency.Monthly, IsActive = true, Currency = Currency.DOP, DefaultPaymentMethod = PaymentMethod.CreditCard
+        });
+
+        var dashboard = await _service.GetAsync();
+
+        Assert.Equal(1_900m, dashboard.Committed);
+        Assert.Equal(1_300m, dashboard.Money!.Commitments);
+    }
+
+    [Fact]
+    public async Task ToConfirm_ConfirmsWithTheUsualAccount()
+    {
+        await _recurring.AddAsync(new RecurringExpense
+        {
+            Name = "Agua", Amount = 400m, Currency = Currency.DOP, StartDate = new DateOnly(2026, 11, 10), CategoryId = Services,
+            Frequency = Frequency.Monthly, IsActive = true,
+            DefaultPaymentMethod = PaymentMethod.Cash, DefaultAccountId = FakeAccounts.CashId
+        });
+        var item = Assert.Single((await _service.GetAsync()).ToConfirm);
+
+        await _pending.ConfirmAsync(item);
+
+        var dashboard = await _service.GetAsync();
+        Assert.Empty(dashboard.ToConfirm);
+        Assert.Equal(400m, dashboard.Spent);
+    }
+
+    [Fact]
+    public async Task ToConfirm_WithoutAUsualAccount_AsksToConfirmItInItsPage()
+    {
+        await AddRecurringAsync("Agua", 400m, new DateOnly(2026, 11, 10), Frequency.Monthly, Services);
+        var item = Assert.Single((await _service.GetAsync()).ToConfirm);
+
+        Assert.Null(item.AccountId);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => _pending.ConfirmAsync(item));
+
+        Assert.Contains("Gastos", error.Message);
     }
 
     private static DebtInput DebtInput(string name, decimal original, decimal installment, int day) => new()

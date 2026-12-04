@@ -7,6 +7,11 @@
 <div class="donut">
     <div class="donut__chart" style="width: @(Size)px; height: @(Size)px;">
         <svg viewBox="0 0 42 42" role="img" aria-label="@AriaLabel" class="donut__svg">
+            <defs>
+                <pattern id="@stripesId" width="1.2" height="1.2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <rect class="donut__stripe" width="0.45" height="1.2"></rect>
+                </pattern>
+            </defs>
             <circle class="donut__track" cx="21" cy="21" r="15.91549431" fill="none" stroke-width="@Num(StrokeWidth)"></circle>
             @foreach (var (slice, percent, offset) in Segments)
             {
@@ -15,10 +20,20 @@
                         style="stroke: @slice.Color; stroke-dasharray: @Num(percent) @Num(100m - percent); stroke-dashoffset: @Num(offset);">
                     <title>@slice.Label: @MoneyFormatter.Format(slice.Value, Currency) (@Num(percent, "0.#") %)</title>
                 </circle>
+                @if (slice.Striped)
+                {
+                    <circle class="donut__stripes" cx="21" cy="21" r="15.91549431" fill="none" stroke="url(#@stripesId)"
+                            stroke-width="@Num(StrokeWidth)" aria-hidden="true"
+                            style="stroke-dasharray: @Num(percent) @Num(100m - percent); stroke-dashoffset: @Num(offset);"></circle>
+                }
             }
         </svg>
         @* Center text is HTML laid over the SVG: Razor reserves the <text> tag. *@
         <div class="donut__center" aria-hidden="true">
+            @if (!string.IsNullOrEmpty(CenterCaption))
+            {
+                <div class="donut__caption">@CenterCaption</div>
+            }
             @if (!string.IsNullOrEmpty(CenterValue))
             {
                 <div class="donut__value @ValueSizeClass money">@CenterValue</div>
@@ -50,6 +65,12 @@
 </div>
 
 @code {
+    private readonly string stripesId = $"donut-stripes-{Guid.NewGuid():N}";
+
+    /// <summary>Small text above the amount in the center, e.g. "Puedes gastar".</summary>
+    [Parameter]
+    public string? CenterCaption { get; set; }
+
     [Parameter, EditorRequired]
     public List<PieSlice> Slices { get; set; } = new();
 

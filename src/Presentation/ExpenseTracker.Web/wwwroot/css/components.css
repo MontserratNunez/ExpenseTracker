@@ -138,6 +138,7 @@
 .stat-card__dot--available { background: var(--color-available); }
 .stat-card__dot--spent     { background: var(--color-spent); }
 .stat-card__dot--committed { background: var(--color-committed); }
+.stat-card__dot--savings   { background: repeating-linear-gradient(45deg, var(--color-savings) 0 2px, var(--color-bg) 2px 3px); }
 
 .stat-card__amount {
   margin-top: var(--space-2);

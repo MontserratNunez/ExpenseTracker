@@ -147,6 +147,13 @@ public class CreditCardService
         };
     }
 
+    /// <summary>What each balance owed on a date, keyed by balance id.</summary>
+    public async Task<Dictionary<int, decimal>> GetDebtsOnAsync(DateOnly date)
+    {
+        var data = await LoadAsync();
+        return data.Balances.ToDictionary(b => b.Id, b => DebtOn(b, data, date));
+    }
+
     // ---------- Changes ----------
 
     public async Task<CreditCardDto> CreateAsync(CreditCardInput input)

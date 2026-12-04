@@ -15,6 +15,8 @@ public class DashboardService
     private readonly BudgetService _budget;
     private readonly GoalService _goals;
     private readonly ForecastService _forecast;
+    private readonly MoneyTodayService _money;
+    private readonly PendingConfirmationService _pending;
     private readonly IDateProvider _dateProvider;
 
     public DashboardService(
@@ -23,6 +25,8 @@ public class DashboardService
         BudgetService budget,
         GoalService goals,
         ForecastService forecast,
+        MoneyTodayService money,
+        PendingConfirmationService pending,
         IDateProvider dateProvider)
     {
         _income = income;
@@ -30,6 +34,8 @@ public class DashboardService
         _budget = budget;
         _goals = goals;
         _forecast = forecast;
+        _money = money;
+        _pending = pending;
         _dateProvider = dateProvider;
     }
 
@@ -53,6 +59,21 @@ public class DashboardService
 
         var plan = await _budget.GetPlanStatusAsync(today.Year, today.Month);
         dashboard.HasPlan = plan.HasPlan && plan.Categories.Count > 0;
+        dashboard.Reserve = Math.Max(0m, plan.Savings?.Reserve ?? 0m);
+        dashboard.UsedSavings = plan.Savings?.UsedSavings ?? 0m;
+
+        dashboard.ToConfirm = await _pending.ListAsync();
+
+        try
+        {
+            dashboard.Money = await _money.GetAsync(ledger);
+            AddCardDueDates(dashboard, today);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // A missing exchange rate must not take the rest of the page down.
+            dashboard.MoneyError = ex.Message;
+        }
         dashboard.PlanHighlights = plan.Categories
             .Where(c => c.Assigned > 0)
             .OrderByDescending(c => c.EstimatedPercent)
@@ -72,6 +93,28 @@ public class DashboardService
 
         dashboard.NextMonthEstimate = (await _forecast.GetNextMonthAsync()).TotalExpenses;
         return dashboard;
+    }
+
+    // The statements still unpaid that are due within the window, or already overdue.
+    private static void AddCardDueDates(DashboardDto dashboard, DateOnly today)
+    {
+        var limit = today.AddDays(UpcomingDays);
+        dashboard.UpcomingPayments.AddRange(dashboard.Money!.Cards
+            .Where(c => c.ToPay > 0 && c.DueDate <= limit)
+            .Select(c => new UpcomingPaymentDto
+            {
+                Date = c.DueDate,
+                Name = $"Tarjeta: {c.Name}",
+                Amount = c.ToPayInBase,
+                OriginalAmount = c.ToPay,
+                Currency = c.Currency,
+                IsOverdue = c.Overdue,
+                CardId = c.CardId
+            }));
+        dashboard.UpcomingPayments = dashboard.UpcomingPayments
+            .OrderBy(p => p.Date)
+            .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
     }
 
     /// <summary>

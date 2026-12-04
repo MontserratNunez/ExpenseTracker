@@ -1,4 +1,4 @@
-﻿@page "/"
+@page "/"
 @using ExpenseTracker.Core.Application.DTOs.Budget
 @using ExpenseTracker.Core.Application.DTOs.Dashboard
 @using ExpenseTracker.Core.Application.DTOs.Goals
@@ -12,6 +12,8 @@
 @inject CurrencyService CurrencyService
 @inject AuthenticationStateProvider AuthState
 @inject ChartAnimationState ChartAnimation
+@inject PendingConfirmationService Pending
+@inject ToastService Toasts
 
 <PageTitle>Inicio · Expense Tracker</PageTitle>
 
@@ -62,24 +64,185 @@ else if (data is not null)
         <div class="home-summary">
             <div class="home-summary__chart">
                 <PieChart Slices="Slices" Currency="baseCurrency" ShowLegend="false" Animate="animateChart"
-                          CenterLabel="@(data.IsDeficit ? "Déficit" : "Disponible")"
-                          CenterValue="@MoneyFormatter.Format(data.IsDeficit ? data.DeficitAmount : data.Available, baseCurrency)" />
+                          CenterCaption="@Center.Caption" CenterLabel="@Center.Label"
+                          CenterValue="@MoneyFormatter.Format(Center.Amount, baseCurrency)" />
             </div>
             <div class="home-summary__cards">
-                <StatCard Label="Disponible" Amount="data.Available" Currency="baseCurrency" Tone="StatCard.StatTone.Available" />
-                <StatCard Label="Gastado" Amount="data.Spent" Currency="baseCurrency" Tone="StatCard.StatTone.Spent" />
-                <StatCard Label="Comprometido" Amount="data.Committed" Currency="baseCurrency" Tone="StatCard.StatTone.Committed" />
+                @if (data.HasReserve)
+                {
+                    <StatCard Label="Libre para gastar" Amount="data.Free" Currency="baseCurrency" Tone="StatCard.StatTone.Available" />
+                    <StatCard Label="Usado" Amount="data.Spent" Currency="baseCurrency" Tone="StatCard.StatTone.Spent" />
+                    <StatCard Label="Comprometido" Amount="data.Committed" Currency="baseCurrency" Tone="StatCard.StatTone.Committed" />
+                    <StatCard Label="Reserva de ahorro" Amount="data.ReserveLeft" Currency="baseCurrency" Tone="StatCard.StatTone.Savings" />
+                }
+                else
+                {
+                    <StatCard Label="Disponible" Amount="data.Available" Currency="baseCurrency" Tone="StatCard.StatTone.Available" />
+                    <StatCard Label="Gastado" Amount="data.Spent" Currency="baseCurrency" Tone="StatCard.StatTone.Spent" />
+                    <StatCard Label="Comprometido" Amount="data.Committed" Currency="baseCurrency" Tone="StatCard.StatTone.Committed" />
+                }
                 <p class="home-summary__note">
                     Ingresos del mes: <MoneyText Amount="data.Income" Currency="baseCurrency" />.
-                    Comprometido son los gastos y cuotas de este mes que aún no llegan a su fecha.
+                    Comprometido son los gastos y cuotas de este mes que aún no se confirman o pagan.
                 </p>
+                @foreach (var income in data.ToConfirm.Where(p => p.IsIncome && p.OccurrenceDate.Month == data.Month))
+                {
+                    <p class="home-summary__note home-summary__waiting">
+                        <AppIcon Name="@Icons.Pending" Size="14" />
+                        <span>Aún no confirmas «@income.Name» de <MoneyText Amount="income.Amount" Currency="income.Currency" />.</span>
+                    </p>
+                }
             </div>
+        </div>
+    }
+
+    @if (data.MoneyError is not null)
+    {
+        <InlineAlert Tone="InlineAlert.AlertTone.Warning" Class="mb-4">
+            No se puede calcular tu dinero de hoy: @data.MoneyError.
+        </InlineAlert>
+    }
+
+    @if (data.Money is { HasData: true } money && ShowSections)
+    {
+        <div class="home-money">
+            <section class="card-app home-money__today" aria-labelledby="home-money">
+                <div class="home-section__head">
+                    <h2 id="home-money">Tu dinero hoy</h2>
+                    <a href="/cuentas" class="home-section__link">Ver cuentas <AppIcon Name="@Icons.Next" Size="14" /></a>
+                </div>
+                <dl class="money-lines">
+                    <div>
+                        <dt>Cuentas del día a día y efectivo</dt>
+                        <dd><MoneyText Amount="money.Operating" Currency="baseCurrency" /></dd>
+                    </div>
+                    <div>
+                        <dt>
+                            − Deuda de tarjetas
+                            @if (money.CardDebt != 0)
+                            {
+                                <small>
+                                    al corte @MoneyFormatter.Format(money.CardAtCut, baseCurrency) ·
+                                    ciclo en curso @MoneyFormatter.Format(money.CardCycle, baseCurrency)
+                                </small>
+                            }
+                        </dt>
+                        <dd><MoneyText Amount="money.CardDebt" Currency="baseCurrency" /></dd>
+                    </div>
+                    <div>
+                        <dt>− Compromisos del mes desde cuentas</dt>
+                        <dd><MoneyText Amount="money.Commitments" Currency="baseCurrency" /></dd>
+                    </div>
+                    <div class="money-lines__total">
+                        <dt>Disponible real</dt>
+                        <dd><MoneyText Amount="money.RealAvailable" Currency="baseCurrency" /></dd>
+                    </div>
+                    <div class="money-lines__apart">
+                        <dt>Ahorros (cuentas de ahorro)</dt>
+                        <dd><MoneyText Amount="money.Savings" Currency="baseCurrency" /></dd>
+                    </div>
+                </dl>
+                @if (money.RealAvailable < 0)
+                {
+                    <InlineAlert Tone="InlineAlert.AlertTone.Danger">
+                        Lo que debes en tarjetas y compromisos supera lo que tienes en cuentas por
+                        <MoneyText Amount="-money.RealAvailable" Currency="baseCurrency" />.
+                    </InlineAlert>
+                }
+            </section>
+
+            <section class="card-app home-money__worth" aria-labelledby="home-worth">
+                <h2 id="home-worth">Patrimonio</h2>
+                <p class="home-money__figure"><MoneyText Amount="money.NetWorth" Currency="baseCurrency" /></p>
+                <p class="home-section__empty">
+                    @if (money.NetWorthChange != 0)
+                    {
+                        <AppIcon Name="@(money.NetWorthChange > 0 ? Icons.TrendUp : Icons.TrendDown)" Size="14" />
+                    }
+                    @if (money.NetWorthChange == 0)
+                    {
+                        <text>Sin cambios desde el mes anterior.</text>
+                    }
+                    else
+                    {
+                        <text>@(money.NetWorthChange > 0 ? "Subió" : "Bajó") <MoneyText Amount="Math.Abs(money.NetWorthChange)" Currency="baseCurrency" /> desde el mes anterior.</text>
+                    }
+                </p>
+                <p class="home-section__empty">Cuentas − tarjetas − préstamos.</p>
+            </section>
         </div>
     }
 
     @if (ShowSections)
     {
         <div class="home-sections">
+            @if (data.ToConfirm.Count > 0)
+            {
+                <section aria-labelledby="home-confirm">
+                    <div class="home-section__head">
+                        <h2 id="home-confirm">Por confirmar</h2>
+                    </div>
+                    <ul class="home-list">
+                        @foreach (var item in data.ToConfirm)
+                        {
+                            <li class="home-confirm">
+                                <span class="home-confirm__name">
+                                    <span class="upcoming__text">@item.Name</span>
+                                    <small>@(item.IsIncome ? "Ingreso" : "Gasto") · @UiLabels.ShortDate(item.OccurrenceDate)</small>
+                                </span>
+                                <MoneyText Amount="item.Amount" Currency="item.Currency" />
+                                @if (item.AccountId is not null)
+                                {
+                                    <AppButton Size="AppButton.ButtonSize.Sm" Icon="@Icons.Confirm" AriaLabel="@($"Confirmar {item.Name}")"
+                                               OnClick="() => AskConfirm(item)">Confirmar</AppButton>
+                                }
+                                else
+                                {
+                                    <a href="@(item.IsIncome ? "/ingresos" : "/gastos")" aria-label="@($"Confirmar {item.Name} eligiendo la cuenta")">Elegir cuenta</a>
+                                }
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+
+            @if (data.Money is { Cards.Count: > 0 })
+            {
+                <section aria-labelledby="home-cards">
+                    <div class="home-section__head">
+                        <h2 id="home-cards">Tarjetas</h2>
+                        <a href="/tarjetas" class="home-section__link">Ver tarjetas <AppIcon Name="@Icons.Next" Size="14" /></a>
+                    </div>
+                    <ul class="home-list">
+                        @foreach (var card in data.Money.Cards)
+                        {
+                            <li class="home-card">
+                                <AppIcon Name="@Icons.CreditCard" Size="14" Class="upcoming__icon" />
+                                <span>
+                                    <a href="/tarjetas/@card.CardId">@card.Name</a> ·
+                                    @if (card.ToPay > 0)
+                                    {
+                                        <text>Paga <MoneyText Amount="card.ToPay" Currency="card.Currency" /> antes del @UiLabels.ShortDate(card.DueDate)</text>
+                                    }
+                                    else
+                                    {
+                                        <text>Sin pagos pendientes (@card.Currency)</text>
+                                    }
+                                    @if (card.Overdue)
+                                    {
+                                        <Badge Tone="Badge.BadgeTone.Red">Vencida</Badge>
+                                    }
+                                    else if (card.DueSoon)
+                                    {
+                                        <Badge Tone="Badge.BadgeTone.Amber" Icon="@Icons.Pending">Vence pronto</Badge>
+                                    }
+                                </span>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+
             <section aria-labelledby="home-upcoming">
                 <div class="home-section__head">
                     <h2 id="home-upcoming">Próximos pagos</h2>
@@ -97,11 +260,15 @@ else if (data is not null)
                             <li class="upcoming">
                                 <span class="upcoming__date">@UiLabels.ShortDate(payment.Date)</span>
                                 <span class="upcoming__name">
-                                    <AppIcon Name="@(payment.DebtId is not null || payment.IsDebt ? Icons.Debts : Icons.Recurring)" Size="14"
-                                             Label="@(payment.DebtId is not null || payment.IsDebt ? "Cuota de deuda" : "Gasto recurrente")" Class="upcoming__icon" />
+                                    <AppIcon Name="@(payment.CardId is not null ? Icons.CreditCard : payment.IsDebt ? Icons.Debts : Icons.Recurring)" Size="14"
+                                             Label="@(payment.CardId is not null ? "Pago de tarjeta" : payment.IsDebt ? "Cuota de deuda" : "Gasto recurrente")" Class="upcoming__icon" />
                                     @if (payment.DebtId is not null)
                                     {
                                         <a href="/deudas/@payment.DebtId" class="upcoming__text">@payment.Name</a>
+                                    }
+                                    else if (payment.CardId is not null)
+                                    {
+                                        <a href="/tarjetas/@payment.CardId" class="upcoming__text">@payment.Name</a>
                                     }
                                     else
                                     {
@@ -195,7 +362,14 @@ else if (data is not null)
     }
 }
 
+<ConfirmDialog @bind-Visible="confirmPending" Title="Confirmar movimiento" Message="@pendingMessage"
+               ConfirmText="Confirmar" ConfirmVariant="AppButton.ButtonVariant.Primary" OnConfirm="ConfirmPendingAsync" />
+
 @code {
+    private bool confirmPending;
+    private PendingConfirmationDto? pendingItem;
+    private string pendingMessage = string.Empty;
+
     private bool loading = true;
     private bool animateChart;
     private string? error;
@@ -213,18 +387,44 @@ else if (data is not null)
         }
     }
 
-    private List<PieSlice> Slices => data is null
-        ? new List<PieSlice>()
-        : new List<PieSlice>
+    private List<PieSlice> Slices
+    {
+        get
         {
-            new() { Label = "Gastado", Value = data.Spent, Color = "var(--color-spent)" },
-            new() { Label = "Comprometido", Value = data.Committed, Color = "var(--color-committed)" },
-            new() { Label = "Disponible", Value = data.Available, Color = "var(--color-available)" }
-        };
+            if (data is null)
+                return new List<PieSlice>();
+
+            var reserve = data.HasReserve;
+            var slices = new List<PieSlice>
+            {
+                new() { Label = reserve ? "Usado" : "Gastado", Value = data.Spent, Color = "var(--color-spent)" },
+                new() { Label = "Comprometido", Value = data.Committed, Color = "var(--color-committed)" },
+                new() { Label = reserve ? "Libre para gastar" : "Disponible", Value = data.Free, Color = "var(--color-available)" }
+            };
+            if (reserve)
+                slices.Add(new() { Label = "Reserva de ahorro", Value = data.ReserveLeft, Color = "var(--color-savings)", Striped = true });
+            return slices;
+        }
+    }
+
+    private (string? Caption, decimal Amount, string Label) Center
+    {
+        get
+        {
+            if (data!.IsDeficit)
+                return (null, data.DeficitAmount, "Déficit");
+            if (!data.HasReserve)
+                return (null, data.Available, "Disponible");
+            if (data.UsedSavings > 0)
+                return ("Usando tu ahorro", data.UsedSavings, $"de {MoneyFormatter.Format(data.Reserve, baseCurrency)}");
+            return ("Puedes gastar", data.Free, "sin tocar tu ahorro");
+        }
+    }
 
     // A brand-new user only sees the empty state until there is something to show.
     private bool ShowSections => data is not null
-        && (data.HasIncome || data.UpcomingPayments.Count > 0 || data.HasPlan || data.Goals.Count > 0);
+        && (data.HasIncome || data.UpcomingPayments.Count > 0 || data.HasPlan || data.Goals.Count > 0
+            || data.ToConfirm.Count > 0 || data.Money is { HasData: true });
 
     protected override async Task OnInitializedAsync()
     {
@@ -245,6 +445,32 @@ else if (data is not null)
         }
 
         loading = false;
+    }
+
+    private void AskConfirm(PendingConfirmationDto item)
+    {
+        error = null;
+        pendingItem = item;
+        pendingMessage = $"¿Confirmar «{item.Name}» del {UiLabels.ShortDate(item.OccurrenceDate)} por {MoneyFormatter.Format(item.Amount, item.Currency)} " +
+                         $"en «{item.AccountName}»? Si fue distinto, confírmalo en {(item.IsIncome ? "Ingresos" : "Gastos")}.";
+        confirmPending = true;
+    }
+
+    private async Task ConfirmPendingAsync()
+    {
+        if (pendingItem is null)
+            return;
+
+        try
+        {
+            await Pending.ConfirmAsync(pendingItem);
+            Toasts.ShowSuccess($"«{pendingItem.Name}» confirmado.");
+            data = await DashboardService.GetAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
     }
 
     private static string GoalBar(GoalState state) => state switch

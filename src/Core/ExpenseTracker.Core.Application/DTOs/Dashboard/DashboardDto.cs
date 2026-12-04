@@ -28,6 +28,30 @@ public class DashboardDto
     /// <summary>How much spent + committed exceeds the income (0 when there is no deficit).</summary>
     public decimal DeficitAmount { get; set; }
 
+    // ----- Savings reserve of the plan in force (0 without plan) -----
+
+    public decimal Reserve { get; set; }
+
+    /// <summary>How much of the reserve is already consumed.</summary>
+    public decimal UsedSavings { get; set; }
+
+    public bool HasReserve => Reserve > 0;
+
+    /// <summary>The part of the reserve still untouched (its segment of the chart).</summary>
+    public decimal ReserveLeft => Reserve - UsedSavings;
+
+    /// <summary>What can be spent without touching the reserve; without one, the same as <see cref="Available"/>.</summary>
+    public decimal Free => Math.Max(0m, Available - ReserveLeft);
+
+    // ----- Real money -----
+
+    /// <summary>Null when it could not be calculated (see <see cref="MoneyError"/>).</summary>
+    public MoneyTodayDto? Money { get; set; }
+
+    public string? MoneyError { get; set; }
+
+    public List<PendingConfirmationDto> ToConfirm { get; set; } = new();
+
     /// <summary>False for a month without income: the page shows the empty state.</summary>
     public bool HasIncome => Income > 0;
 
@@ -59,7 +83,10 @@ public class UpcomingPaymentDto
     public Currency Currency { get; set; }
     public bool IsDebt { get; set; }
 
-    /// <summary>A debt installment whose due date already passed without a payment.</summary>
+    /// <summary>The due date of a card statement.</summary>
+    public int? CardId { get; set; }
+
+    /// <summary>A debt installment or card statement whose due date already passed without a payment.</summary>
     public bool IsOverdue { get; set; }
 
     /// <summary>Debt id for installments, so the page can link to it.</summary>

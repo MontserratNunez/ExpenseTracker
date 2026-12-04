@@ -28,6 +28,8 @@ public static class DependencyInjection
         services.AddScoped<SavingsImpactService>();
         services.AddScoped<GoalService>();
         services.AddScoped<ForecastService>();
+        services.AddScoped<MoneyTodayService>();
+        services.AddScoped<PendingConfirmationService>();
         services.AddScoped<DashboardService>();
 
         return services;

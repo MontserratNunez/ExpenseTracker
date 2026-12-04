@@ -112,6 +112,57 @@ public class HomeTests
     }
 
     [E2EFact]
+    public async Task WithAReserveAndACard_ShowsWhatCanBeSpent_TheRealMoney_AndConfirmsAPendingIncome()
+    {
+        await using var tab = await Tab.OpenAsync(_app, width: 1280, height: 900);
+        await tab.RegisterAsync();
+        var page = tab.Page;
+
+        await AddIncomeAsync(tab, "Sueldo", "30000");
+
+        var editor = await tab.OpenPlanEditorAsync();
+        await editor.GetByLabel("Valor del ahorro").FillAsync("5000");
+        await editor.GetByLabel("Valor del ahorro").PressAsync("Tab");
+        await editor.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Guardar plan" }).ClickAsync();
+        await Expect(editor).ToBeHiddenAsync();
+
+        await tab.GotoAsync("/tarjetas");
+        var card = Dialog(page, "Nueva tarjeta");
+        await Tab.ClickUntilAsync(page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Nueva tarjeta" }).First, card);
+        await Field(card, "Nombre").FillAsync("Visa Banco X");
+        await Field(card, "Límite de crédito (DOP)").FillAsync("50000");
+        await Field(card, "Límite de crédito (DOP)").PressAsync("Tab");
+        await card.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Guardar" }).ClickAsync();
+        await Expect(card).ToBeHiddenAsync();
+
+        await tab.GotoAsync("/");
+        var center = page.Locator(".donut__center");
+        await Expect(center).ToContainTextAsync("Puedes gastar");
+        await Expect(center).ToContainTextAsync("sin tocar tu ahorro");
+        await Expect(page.Locator(".home-summary__cards .stat-card")).ToHaveCountAsync(4);
+        await Expect(page.Locator(".donut__stripes")).ToHaveCountAsync(1);
+        await Expect(page.Locator(".home-summary__waiting")).ToContainTextAsync("Aún no confirmas");
+        var money = page.Locator(".home-money__today");
+        await Expect(money).ToContainTextAsync("Disponible real");
+        await Expect(page.Locator(".home-money__worth")).ToContainTextAsync("Patrimonio");
+        await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "Tarjetas", Exact = true })).ToBeVisibleAsync();
+        await tab.ShotAsync("inicio-reserva-dinero-real", fullPage: true);
+
+        var question = Dialog(page, "Confirmar movimiento");
+        await Tab.ClickUntilAsync(page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Confirmar Sueldo" }), question);
+        await question.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Confirmar", Exact = true }).ClickAsync();
+        await Expect(question).ToBeHiddenAsync();
+        await Expect(page.Locator(".home-summary__waiting")).ToHaveCountAsync(0);
+        await Expect(money).ToContainTextAsync("RD$ 30,000.00");
+
+        await page.SetViewportSizeAsync(360, 800);
+        var overflow = await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth > document.documentElement.clientWidth");
+        await tab.ShotAsync("inicio-reserva-movil", fullPage: true);
+        Assert.False(overflow);
+        Assert.Empty(tab.ConsoleErrors);
+    }
+
+    [E2EFact]
     public async Task Donut_Animates_OnlyOnTheFirstLoad_AndNotWithReducedMotion()
     {
         await using var tab = await Tab.OpenAsync(_app);
