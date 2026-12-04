@@ -1,0 +1,38 @@
+@using ExpenseTracker.Core.Domain.Helpers
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+
+@* Gross, each discount and what is left of one month, in pesos. *@
+<dl class="payroll">
+    <div><dt>Sueldo bruto</dt><dd><MoneyText Amount="Payroll.GrossMonthly" Currency="Currency.DOP" /></dd></div>
+    <div><dt>− SFS @Percent(Payroll.SfsRate)</dt><dd><MoneyText Amount="Payroll.Sfs" Currency="Currency.DOP" /></dd></div>
+    <div><dt>− AFP @Percent(Payroll.AfpRate)</dt><dd><MoneyText Amount="Payroll.Afp" Currency="Currency.DOP" /></dd></div>
+    <div><dt>− ISR</dt><dd><MoneyText Amount="Payroll.Isr" Currency="Currency.DOP" /></dd></div>
+    @if (Payroll.OtherDeductions > 0)
+    {
+        <div><dt>− Otros descuentos</dt><dd><MoneyText Amount="Payroll.OtherDeductions" Currency="Currency.DOP" /></dd></div>
+    }
+    <div class="payroll__net"><dt>Recibes al mes</dt><dd><MoneyText Amount="Payroll.NetMonthly" Currency="Currency.DOP" /></dd></div>
+</dl>
+<p class="form-field__hint">
+    Tasa efectiva @Payroll.EffectiveRate.ToString("P1")
+    @if (Payroll.RatesEffectiveFrom is { } rates)
+    {
+        <text> · Tasas vigentes desde @UiLabels.MonthYear(rates)</text>
+    }
+    @if (Payroll.ScaleEffectiveFrom is { } scale)
+    {
+        <text> · Escala ISR @scale.Year</text>
+    }
+</p>
+@if (Payroll.Warning is not null)
+{
+    <p class="form-field__hint">@Payroll.Warning</p>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public PayrollDeductionResult Payroll { get; set; } = new();
+
+    private static string Percent(decimal rate) => rate > 0 ? $"({rate * 100:0.##} %)" : string.Empty;
+}

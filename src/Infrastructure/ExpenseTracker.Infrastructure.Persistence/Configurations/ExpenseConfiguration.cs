@@ -82,6 +82,9 @@ public class IncomeConfiguration : IEntityTypeConfiguration<Income>
         builder.Property(e => e.Amount).HasPrecision(18, 2);
         builder.Property(e => e.AmountInBase).HasPrecision(18, 2);
         builder.Property(e => e.ExchangeRateUsed).HasPrecision(18, 6);
+        foreach (var name in new[] { nameof(Income.GrossAmount), nameof(Income.SfsAmount), nameof(Income.AfpAmount), nameof(Income.IsrAmount), nameof(Income.OtherDeductions) })
+            builder.Property<decimal>(name).HasPrecision(18, 2);
+        builder.Property(e => e.DeductionMode).HasConversion<string>().HasMaxLength(20);
         builder.Property(e => e.Currency).HasConversion<string>().HasMaxLength(10);
 
         builder.HasOne<Account>()

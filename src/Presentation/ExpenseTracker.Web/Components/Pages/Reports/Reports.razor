@@ -6,6 +6,7 @@
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject ReportService ReportService
+@inject IncomeService IncomeService
 @inject MonthCloseService Closes
 @inject CurrencyService CurrencyService
 @inject IDateProvider DateProvider
@@ -170,7 +171,7 @@ else if (data is not null)
 }
 
 @code {
-    private enum Tab { Spending = 1, Origin = 2, DebtCost = 3, Savings = 4, NetWorth = 5, Exchange = 6 }
+    private enum Tab { Spending = 1, Origin = 2, DebtCost = 3, Savings = 4, NetWorth = 5, Exchange = 6, Deductions = 7 }
 
     private sealed class ReportTable
     {
@@ -191,7 +192,8 @@ else if (data is not null)
         (Tab.DebtCost, "Costo de deudas"),
         (Tab.Savings, "Tasa de ahorro"),
         (Tab.NetWorth, "Patrimonio"),
-        (Tab.Exchange, "Diferencias cambiarias")
+        (Tab.Exchange, "Diferencias cambiarias"),
+        (Tab.Deductions, "Deducciones de ley")
     };
 
     private bool loading = true;
@@ -203,6 +205,7 @@ else if (data is not null)
     private ReportsDto? data;
     private CloseProposalDto? proposal;
     private List<MonthCloseDto> closes = new();
+    private List<ExpenseTracker.Core.Application.DTOs.Incomes.MonthDeductionsDto> deductions = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -218,6 +221,7 @@ else if (data is not null)
         {
             baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
             data = await ReportService.GetAsync(year, month == 0 ? null : month);
+            deductions = await IncomeService.GetDeductionsByMonthAsync(year);
             closes = await Closes.ListAsync();
             proposal = await Closes.GetProposalAsync();
         }
@@ -282,6 +286,9 @@ else if (data is not null)
                     }).ToList()),
                 Tab.NetWorth => new(new() { "Mes", "Cuentas", "Tarjetas", "Préstamos", "Patrimonio" },
                     d.NetWorth.Select(r => new object?[] { $"{UiLabels.ShortMonthName(r.Month)} {r.Year}", r.Accounts, r.Cards, r.Loans, r.Total }).ToList()),
+                Tab.Deductions => new(new() { "Mes", "Bruto", "SFS", "AFP", "ISR", "Otros", "Total descuentos" },
+                    deductions.Where(r => (month == 0 || r.Month == month) && r.Total > 0)
+                        .Select(r => new object?[] { $"{UiLabels.ShortMonthName(r.Month)} {r.Year}", r.Gross, r.Sfs, r.Afp, r.Isr, r.Other, r.Total }).ToList()),
                 _ => new(new() { "Pago", "Tarjeta", "Abonado", "Tasa de compra", "Tasa de pago", "Diferencia" },
                     d.ExchangeDifferences.Select(r => new object?[]
                     {

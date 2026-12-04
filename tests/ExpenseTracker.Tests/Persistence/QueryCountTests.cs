@@ -25,6 +25,9 @@ public class QueryCountTests : IDisposable
     public QueryCountTests()
     {
         _connection.Open();
+        // SQL Server functions used by column defaults.
+        _connection.CreateFunction("SUSER_SNAME", () => "test");
+        _connection.CreateFunction("SYSUTCDATETIME", () => DateTime.UtcNow);
         _factory = new FactoryWithInterceptor(_connection, _counter, new FixedUser(UserId));
 
         using var context = _factory.CreateDbContext();

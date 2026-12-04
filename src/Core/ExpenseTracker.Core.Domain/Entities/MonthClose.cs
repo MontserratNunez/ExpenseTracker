@@ -8,6 +8,8 @@ public class MonthClose : UserOwnedEntity
     public int Year { get; set; }
     public int Month { get; set; }
     public decimal Income { get; set; }
+    public decimal GrossIncome { get; set; }
+    public decimal Deductions { get; set; }
     public decimal Used { get; set; }
     public decimal Saved { get; set; }
     public decimal SavingsTarget { get; set; }

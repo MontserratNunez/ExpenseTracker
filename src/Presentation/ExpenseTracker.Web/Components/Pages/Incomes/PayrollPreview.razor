@@ -1,0 +1,52 @@
+@using ExpenseTracker.Core.Application.DTOs.Incomes
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject IServiceProvider Services
+
+@* Live preview of what the form would pay each month. *@
+@if (preview is not null)
+{
+    <div class="payroll-preview" aria-live="polite">
+        <PayrollSummary Payroll="preview.Current" />
+        @if (preview.NextChange is { } date)
+        {
+            <p class="form-field__hint">
+                <AppIcon Name="@Icons.Info" Size="14" />
+                Desde @UiLabels.MonthYear(date) recibirás <MoneyText Amount="preview.NextNet" Currency="Currency.DOP" /> por las nuevas tasas o escala.
+            </p>
+        }
+    </div>
+}
+else if (error is not null)
+{
+    <p class="form-field__hint">@error</p>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public IncomeSourceInput Model { get; set; } = new();
+
+    [Parameter]
+    public DateOnly Month { get; set; }
+
+    private PayrollPreviewDto? preview;
+    private string? error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        error = null;
+        try
+        {
+            // Optional so the form can be rendered on its own (component tests).
+            preview = Services.GetService(typeof(IncomeService)) is IncomeService income
+                ? await income.PreviewAsync(Model, Month.Year, Month.Month)
+                : null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            preview = null;
+            error = ex.Message;
+        }
+    }
+}

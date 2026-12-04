@@ -81,6 +81,9 @@
                             </select>
                         </div>
                     </div>
+                    <DeductionFields IdPrefix="correction" SocialSecurity="socialSecurity" SocialSecurityChanged="v => Change(() => socialSecurity = v)"
+                                     IncomeTax="incomeTax" IncomeTaxChanged="v => Change(() => incomeTax = v)"
+                                     Other="other" OtherChanged="v => Change(() => other = v)" />
                     <div class="form-field">
                         <label class="form-field__label" for="correction-note">Nota (opcional)</label>
                         <input id="correction-note" class="field" maxlength="200" @bind="note" />
@@ -136,6 +139,9 @@
     private Currency currency;
     private Frequency frequency;
     private string? note;
+    private bool socialSecurity;
+    private bool incomeTax;
+    private decimal other;
     private string? error;
     private PastImpactDto? preview;
 
@@ -158,6 +164,9 @@
         amountText = MoneyParser.Format(first.Amount);
         currency = first.Currency;
         frequency = first.Frequency;
+        socialSecurity = first.AppliesSocialSecurity;
+        incomeTax = first.AppliesIncomeTax;
+        other = first.OtherDeductionsMonthly;
         note = null;
         error = null;
         preview = null;
@@ -186,6 +195,9 @@
             Amount = amount,
             Currency = currency,
             Frequency = frequency,
+            AppliesSocialSecurity = socialSecurity,
+            AppliesIncomeTax = incomeTax,
+            OtherDeductionsMonthly = other,
             Note = note
         };
     }

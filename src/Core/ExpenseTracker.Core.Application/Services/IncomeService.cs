@@ -18,6 +18,7 @@ public class IncomeService : IIncomeResolver
     private readonly IRepository<SkippedOccurrence> _skipped;
     private readonly CurrencyService _currency;
     private readonly IDateProvider _dateProvider;
+    private readonly IPayrollReferenceProvider? _payroll;
 
     public IncomeService(
         IIncomeSourceRepository sources,
@@ -26,8 +27,10 @@ public class IncomeService : IIncomeResolver
         IRepository<Account> accounts,
         IRepository<SkippedOccurrence> skipped,
         CurrencyService currency,
-        IDateProvider dateProvider)
+        IDateProvider dateProvider,
+        IPayrollReferenceProvider? payroll = null)
     {
+        _payroll = payroll;
         _sources = sources;
         _incomes = incomes;
         _plans = plans;
@@ -44,10 +47,11 @@ public class IncomeService : IIncomeResolver
     public async Task<List<IncomeSourceDto>> ListSourcesAsync()
     {
         var items = await _sources.GetAllWithRevisionsAsync();
+        var snapshot = await LoadSnapshotAsync();
         return items
             .OrderByDescending(s => s.IsActive)
             .ThenBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Select(ToDto)
+            .Select(s => WithNet(ToDto(s), snapshot))
             .ToList();
     }
 
@@ -63,7 +67,10 @@ public class IncomeService : IIncomeResolver
             EffectiveFrom = FirstDay(input.StartDate),
             Amount = input.Amount,
             Currency = input.Currency,
-            Frequency = input.Frequency
+            Frequency = input.Frequency,
+            AppliesSocialSecurity = input.AppliesSocialSecurity,
+            AppliesIncomeTax = input.AppliesIncomeTax,
+            OtherDeductionsMonthly = input.OtherDeductionsMonthly
         });
         await _sources.SaveAsync(entity);
         return ToDto(entity);
@@ -93,7 +100,7 @@ public class IncomeService : IIncomeResolver
     {
         var source = await FindAsync(sourceId);
         ValidateValues(input.Amount, input.Currency, input.Frequency);
-        SetRevision(source, ChangeMonth(source.StartDate, effectiveFrom), input.Amount, input.Currency, input.Frequency, input.Note);
+        SetRevision(source, ChangeMonth(source.StartDate, effectiveFrom), ValuesOf(input));
         await _sources.SaveAsync(source);
     }
 
@@ -134,8 +141,101 @@ public class IncomeService : IIncomeResolver
     public async Task<IncomeSnapshot> LoadSnapshotAsync()
     {
         var sources = await _sources.GetAllWithRevisionsAsync();
-        var converter = await _currency.GetConverterAsync(sources.SelectMany(s => s.Revisions).Select(r => r.Currency));
-        return new IncomeSnapshot(sources, converter);
+        var revisions = sources.SelectMany(s => s.Revisions).ToList();
+        var withheld = revisions.Any(r => r.AppliesSocialSecurity || r.AppliesIncomeTax || r.OtherDeductionsMonthly > 0);
+        var currencies = revisions.Select(r => r.Currency);
+        if (withheld)
+            currencies = currencies.Append(Currency.DOP);
+        var converter = await _currency.GetConverterAsync(currencies);
+        return new IncomeSnapshot(sources, converter, withheld ? await LoadPayrollAsync() : null);
+    }
+
+    private async Task<PayrollTables> LoadPayrollAsync()
+        => _payroll is null ? PayrollTables.Empty : await _payroll.LoadAsync();
+
+    // ---------- Deductions ----------
+
+    /// <summary>
+    /// Deductions of what the form has typed, for a month. Null when nothing is withheld or there is no amount yet.
+    /// Also tells the first later change of rates or scale that would change the net.
+    /// </summary>
+    public async Task<PayrollPreviewDto?> PreviewAsync(IncomeSourceInput input, int year, int month)
+    {
+        if (input.Amount <= 0 || (!input.AppliesSocialSecurity && !input.AppliesIncomeTax && input.OtherDeductionsMonthly <= 0))
+            return null;
+
+        var first = new DateOnly(year, month, 1);
+        var tables = await LoadPayrollAsync();
+        var converter = await _currency.GetConverterAsync(new[] { input.Currency, Currency.DOP });
+        var snapshot = new IncomeSnapshot(new(), converter, tables);
+        var revision = new IncomeSourceRevision
+        {
+            Amount = input.Amount, Currency = input.Currency, Frequency = input.Frequency,
+            AppliesSocialSecurity = input.AppliesSocialSecurity, AppliesIncomeTax = input.AppliesIncomeTax,
+            OtherDeductionsMonthly = input.OtherDeductionsMonthly
+        };
+
+        var preview = new PayrollPreviewDto { Current = snapshot.Payroll(revision, first)! };
+        foreach (var date in tables.ChangesAfter(first))
+        {
+            var next = snapshot.Payroll(revision, date)!;
+            if (next.NetMonthly != preview.Current.NetMonthly)
+            {
+                preview.NextChange = date;
+                preview.NextNet = next.NetMonthly;
+                break;
+            }
+        }
+
+        return preview;
+    }
+
+    /// <summary>Gross, deductions and net of each source that withholds something in a month (monthly, DOP).</summary>
+    public async Task<List<SourcePayrollDto>> GetPayrollBreakdownAsync(int year, int month)
+    {
+        var first = new DateOnly(year, month, 1);
+        var snapshot = await LoadSnapshotAsync();
+        var result = new List<SourcePayrollDto>();
+        foreach (var source in snapshot.Sources.Where(s => s.HasIncomeIn(year, month)))
+        {
+            var revision = source.GetRevision(first)!;
+            if (snapshot.Payroll(revision, first) is { } payroll)
+                result.Add(new SourcePayrollDto { Name = source.Name, AppliesIncomeTax = revision.AppliesIncomeTax, Payroll = payroll });
+        }
+
+        return result;
+    }
+
+    /// <summary>What was and is expected to be withheld in each month of a year, in the base currency.</summary>
+    public async Task<List<MonthDeductionsDto>> GetDeductionsByMonthAsync(int year)
+    {
+        var from = new DateOnly(year, 1, 1);
+        var to = new DateOnly(year, 12, 31);
+        var months = Enumerable.Range(1, 12).Select(m => new MonthDeductionsDto { Year = year, Month = m }).ToList();
+
+        void Add(DateOnly date, IncomeDeductionsInput? parts, decimal net, decimal netInBase)
+        {
+            var row = months[date.Month - 1];
+            var rate = net == 0 ? 0m : netInBase / net;
+            decimal InBase(decimal value) => Math.Round(value * rate, 2, MidpointRounding.AwayFromZero);
+            row.Gross += parts is null ? netInBase : InBase(parts.Gross);
+            if (parts is null)
+                return;
+
+            row.Sfs += InBase(parts.Sfs);
+            row.Afp += InBase(parts.Afp);
+            row.Isr += InBase(parts.Isr);
+            row.Other += InBase(parts.Other);
+        }
+
+        foreach (var income in await _incomes.ListAsync(i => i.Date >= from && i.Date <= to))
+            Add(income.Date, income.DeductionMode is IncomeDeductionMode.Calculated or IncomeDeductionMode.CalculatedEdited ? Parts(income) : null,
+                income.Amount, income.AmountInBase);
+
+        foreach (var expected in await ExpectedAsync(await LoadSnapshotAsync(), from, to))
+            Add(expected.Date, expected.Deductions, expected.Amount, expected.AmountInBase);
+
+        return months;
     }
 
     public async Task<IncomeSourceRevision?> GetRevisionAsync(int incomeSourceId, int year, int month)
@@ -173,6 +273,7 @@ public class IncomeService : IIncomeResolver
         var entity = new Income();
         await ApplyAsync(entity, input);
         await ApplyLinkAsync(entity, input);
+        await ApplyDeductionsAsync(entity, input);
         await _incomes.AddAsync(entity);
         return ToDto(entity);
     }
@@ -184,7 +285,12 @@ public class IncomeService : IIncomeResolver
 
         var entity = await _incomes.GetByIdAsync(id)
             ?? throw new InvalidOperationException("El ingreso no existe.");
+        var before = entity.Amount;
         await ApplyAsync(entity, input);
+        if (input.Deductions is { } parts)
+            SetDeductions(entity, parts, IncomeDeductionMode.CalculatedEdited);
+        else if (entity.Amount != before || entity.DeductionMode is not (IncomeDeductionMode.Calculated or IncomeDeductionMode.CalculatedEdited))
+            SetNetEntered(entity);
         await _incomes.UpdateAsync(entity);
         return ToDto(entity);
     }
@@ -302,6 +408,7 @@ public class IncomeService : IIncomeResolver
                 Amount = o.Amount,
                 Currency = o.Currency,
                 AmountInBase = o.AmountInBase,
+                Deductions = o.Deductions,
                 DefaultAccountId = defaults.GetValueOrDefault(o.SourceId),
                 State = o.Date <= today ? OccurrenceState.ToConfirm : OccurrenceState.Scheduled
             })
@@ -400,7 +507,9 @@ public class IncomeService : IIncomeResolver
         var source = await FindAsync(id);
         var before = await FindAsync(id);
         var shown = ShownRevision(source);
-        var valuesChanged = shown.Amount != input.Amount || shown.Currency != input.Currency || shown.Frequency != input.Frequency;
+        var valuesChanged = shown.Amount != input.Amount || shown.Currency != input.Currency || shown.Frequency != input.Frequency
+            || shown.AppliesSocialSecurity != input.AppliesSocialSecurity || shown.AppliesIncomeTax != input.AppliesIncomeTax
+            || shown.OtherDeductionsMonthly != input.OtherDeductionsMonthly;
 
         Apply(source, input);
 
@@ -412,7 +521,12 @@ public class IncomeService : IIncomeResolver
         if (valuesChanged)
         {
             var month = ChangeMonth(source.StartDate, input.ChangeFrom ?? CurrentMonth);
-            SetRevision(source, month, input.Amount, input.Currency, input.Frequency, input.ChangeNote);
+            SetRevision(source, month, new IncomeSourceRevision
+            {
+                Amount = input.Amount, Currency = input.Currency, Frequency = input.Frequency, Note = input.ChangeNote,
+                AppliesSocialSecurity = input.AppliesSocialSecurity, AppliesIncomeTax = input.AppliesIncomeTax,
+                OtherDeductionsMonthly = input.OtherDeductionsMonthly
+            });
         }
 
         return (source, Impact(before, source));
@@ -434,14 +548,14 @@ public class IncomeService : IIncomeResolver
             // What applied after the corrected range must stay as it was.
             var next = last.AddMonths(1);
             var kept = source.GetRevision(next) ?? source.Revisions.MinBy(r => r.EffectiveFrom)!;
-            var (amount, currency, frequency, note) = (kept.Amount, kept.Currency, kept.Frequency, kept.Note);
+            var values = Copy(kept);
 
             source.Revisions.RemoveAll(r => r.EffectiveFrom >= from && r.EffectiveFrom <= last);
             if (source.Revisions.All(r => r.EffectiveFrom != next))
-                SetRevision(source, next, amount, currency, frequency, note);
+                SetRevision(source, next, values);
         }
 
-        SetRevision(source, from, input.Amount, input.Currency, input.Frequency, input.Note);
+        SetRevision(source, from, ValuesOf(input));
 
         // Recording values from before the start means the income started then.
         if (from < FirstDay(source.StartDate))
@@ -464,8 +578,21 @@ public class IncomeService : IIncomeResolver
         return month < start ? start : month;
     }
 
-    private static void SetRevision(
-        IncomeSource source, DateOnly month, decimal amount, Currency currency, Frequency frequency, string? note)
+    private static IncomeSourceRevision ValuesOf(IncomeRevisionInput input) => new()
+    {
+        Amount = input.Amount, Currency = input.Currency, Frequency = input.Frequency, Note = input.Note,
+        AppliesSocialSecurity = input.AppliesSocialSecurity, AppliesIncomeTax = input.AppliesIncomeTax,
+        OtherDeductionsMonthly = input.OtherDeductionsMonthly
+    };
+
+    private static IncomeSourceRevision Copy(IncomeSourceRevision r) => new()
+    {
+        Amount = r.Amount, Currency = r.Currency, Frequency = r.Frequency, Note = r.Note,
+        AppliesSocialSecurity = r.AppliesSocialSecurity, AppliesIncomeTax = r.AppliesIncomeTax,
+        OtherDeductionsMonthly = r.OtherDeductionsMonthly
+    };
+
+    private static void SetRevision(IncomeSource source, DateOnly month, IncomeSourceRevision values)
     {
         var revision = source.Revisions.FirstOrDefault(r => r.EffectiveFrom == month);
         if (revision is null)
@@ -474,10 +601,13 @@ public class IncomeService : IIncomeResolver
             source.Revisions.Add(revision);
         }
 
-        revision.Amount = amount;
-        revision.Currency = currency;
-        revision.Frequency = frequency;
-        revision.Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        revision.Amount = values.Amount;
+        revision.Currency = values.Currency;
+        revision.Frequency = values.Frequency;
+        revision.Note = string.IsNullOrWhiteSpace(values.Note) ? null : values.Note.Trim();
+        revision.AppliesSocialSecurity = values.AppliesSocialSecurity;
+        revision.AppliesIncomeTax = values.AppliesIncomeTax;
+        revision.OtherDeductionsMonthly = values.OtherDeductionsMonthly;
     }
 
     private PastImpactDto Impact(IncomeSource before, IncomeSource after)
@@ -513,7 +643,7 @@ public class IncomeService : IIncomeResolver
         var dates = RecurrenceCalculator.GetOccurrences(
             source.StartDate, revision.Frequency, source.EndDate, month, month.AddMonths(1).AddDays(-1));
         return FormattableString.Invariant(
-            $"{revision.Amount:0.00}|{revision.Currency}|{revision.Frequency}|{string.Join(",", dates.Select(d => d.Day))}");
+            $"{revision.AppliesSocialSecurity}|{revision.AppliesIncomeTax}|{revision.OtherDeductionsMonthly:0.00}|{revision.Amount:0.00}|{revision.Currency}|{revision.Frequency}|{string.Join(",", dates.Select(d => d.Day))}");
     }
 
     // ---------- Helpers ----------
@@ -544,6 +674,8 @@ public class IncomeService : IIncomeResolver
         if (string.IsNullOrWhiteSpace(input.Name))
             throw new ArgumentException("El nombre es obligatorio.");
         ValidateValues(input.Amount, input.Currency, input.Frequency);
+        if (input.OtherDeductionsMonthly < 0)
+            throw new ArgumentException("Los otros descuentos no pueden ser negativos.");
         if (input.EndDate is not null && input.EndDate < input.StartDate)
             throw new ArgumentException("La fecha de fin no puede ser anterior a la de inicio.");
     }
@@ -620,6 +752,60 @@ public class IncomeService : IIncomeResolver
         entity.OccurrenceDate = occurrence;
     }
 
+    private IncomeSourceDto WithNet(IncomeSourceDto dto, IncomeSnapshot snapshot)
+    {
+        var revision = ShownRevision(snapshot.Sources.First(s => s.Id == dto.Id));
+        var month = revision.EffectiveFrom > CurrentMonth ? revision.EffectiveFrom : CurrentMonth;
+        if (snapshot.Payroll(revision, month) is { GrossMonthly: > 0 } payroll)
+            dto.NetAmount = Math.Round(revision.Amount * payroll.NetMonthly / payroll.GrossMonthly, 2, MidpointRounding.AwayFromZero);
+        return dto;
+    }
+
+    /// <summary>
+    /// A confirmed occurrence keeps its calculation when it arrived as calculated; a different amount is just the
+    /// net the user typed.
+    /// </summary>
+    private async Task ApplyDeductionsAsync(Income entity, IncomeInput input)
+    {
+        SetNetEntered(entity);
+        if (input.Deductions is { } typed)
+        {
+            SetDeductions(entity, typed, IncomeDeductionMode.CalculatedEdited);
+            return;
+        }
+
+        if (entity.IncomeSourceId is not { } sourceId || entity.OccurrenceDate is not { } date)
+            return;
+
+        var occurrence = (await LoadSnapshotAsync()).Occurrences(date, date).First(o => o.SourceId == sourceId);
+        if (occurrence.Deductions is { } parts && occurrence.Currency == entity.Currency && occurrence.Amount == entity.Amount)
+            SetDeductions(entity, parts, IncomeDeductionMode.Calculated);
+    }
+
+    private static void SetNetEntered(Income entity)
+    {
+        entity.GrossAmount = entity.Amount;
+        entity.SfsAmount = entity.AfpAmount = entity.IsrAmount = entity.OtherDeductions = 0m;
+        entity.DeductionMode = IncomeDeductionMode.NetEntered;
+    }
+
+    private static void SetDeductions(Income entity, IncomeDeductionsInput parts, IncomeDeductionMode mode)
+    {
+        if (parts.Gross <= 0 || parts.Sfs < 0 || parts.Afp < 0 || parts.Isr < 0 || parts.Net != entity.Amount)
+            throw new ArgumentException("El bruto menos los descuentos debe ser igual al monto recibido.");
+
+        entity.GrossAmount = parts.Gross;
+        entity.SfsAmount = parts.Sfs;
+        entity.AfpAmount = parts.Afp;
+        entity.IsrAmount = parts.Isr;
+        entity.OtherDeductions = parts.Other;
+        entity.DeductionMode = mode;
+    }
+
+    private static IncomeDeductionsInput Parts(Income i) => new()
+    {
+        Gross = i.GrossAmount, Sfs = i.SfsAmount, Afp = i.AfpAmount, Isr = i.IsrAmount, Other = i.OtherDeductions
+    };
     private IncomeSourceDto ToDto(IncomeSource source)
     {
         var shown = ShownRevision(source);
@@ -631,6 +817,10 @@ public class IncomeService : IIncomeResolver
             Amount = shown.Amount,
             Currency = shown.Currency,
             Frequency = shown.Frequency,
+            AppliesSocialSecurity = shown.AppliesSocialSecurity,
+            AppliesIncomeTax = shown.AppliesIncomeTax,
+            OtherDeductionsMonthly = shown.OtherDeductionsMonthly,
+            NetAmount = shown.Amount,
             StartDate = source.StartDate,
             EndDate = source.EndDate,
             IsActive = source.IsActive,
@@ -647,7 +837,10 @@ public class IncomeService : IIncomeResolver
         Amount = r.Amount,
         Currency = r.Currency,
         Frequency = r.Frequency,
-        Note = r.Note
+        Note = r.Note,
+        AppliesSocialSecurity = r.AppliesSocialSecurity,
+        AppliesIncomeTax = r.AppliesIncomeTax,
+        OtherDeductionsMonthly = r.OtherDeductionsMonthly
     };
 
     private static IncomeDto ToDto(Income i) => new()
@@ -660,5 +853,7 @@ public class IncomeService : IIncomeResolver
         Date = i.Date,
         AccountId = i.AccountId,
         IncomeSourceId = i.IncomeSourceId,
-        OccurrenceDate = i.OccurrenceDate
+        OccurrenceDate = i.OccurrenceDate,
+        DeductionMode = i.DeductionMode,
+        Deductions = i.DeductionMode is IncomeDeductionMode.Calculated or IncomeDeductionMode.CalculatedEdited ? Parts(i) : null
     };}

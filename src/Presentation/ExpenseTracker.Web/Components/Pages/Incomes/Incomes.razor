@@ -54,7 +54,40 @@ else if (tab == Tab.Recurring)
     {
         <div class="income-total">
             <StatCard Label="Total mensual equivalente" Amount="recurringTotal.Value" Currency="baseCurrency" Large="true" Tone="StatCard.StatTone.Available" />
+            @if (breakdown.Count > 0)
+            {
+                <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => showBreakdown = true">Ver desglose</AppButton>
+            }
         </div>
+    }
+
+    @if (sources.Any(s => !s.AppliesSocialSecurity && !s.AppliesIncomeTax))
+    {
+        <FirstVisitHelp Key="deducciones">
+            ¿Tus sueldos son brutos? Edita cada uno e indica si paga SFS, AFP e ISR. El cambio rige desde este mes; para meses pasados usa «Corregir historial».
+        </FirstVisitHelp>
+    }
+    @if (breakdown.Count(b => b.AppliesIncomeTax) > 1)
+    {
+        <InlineAlert Tone="InlineAlert.AlertTone.Warning" Class="mb-4">
+            Tienes varios ingresos con ISR. Cada empleador retiene por separado y al final del año podrías deber una diferencia en tu declaración.
+        </InlineAlert>
+    }
+    @if (yearDeductions.Sum(m => m.Total) > 0)
+    {
+        <section class="card-app payroll-year" aria-labelledby="payroll-year-title">
+            <h2 id="payroll-year-title"><AppIcon Name="@Icons.Expenses" Size="18" /> Tus descuentos en @DateProvider.Today.Year</h2>
+            <p>
+                SFS <MoneyText Amount="yearDeductions.Sum(m => m.Sfs)" Currency="baseCurrency" /> ·
+                AFP <MoneyText Amount="yearDeductions.Sum(m => m.Afp)" Currency="baseCurrency" /> ·
+                ISR <MoneyText Amount="yearDeductions.Sum(m => m.Isr)" Currency="baseCurrency" />
+                @if (yearDeductions.Sum(m => m.Gross) > 0)
+                {
+                    <text> · @((yearDeductions.Sum(m => m.Sfs + m.Afp + m.Isr) / yearDeductions.Sum(m => m.Gross)).ToString("P1")) del bruto</text>
+                }
+            </p>
+            <p class="form-field__hint">Valores estimados por la app; el certificado de tu empleador es el oficial.</p>
+        </section>
     }
 
     @if (sources.Count == 0)
@@ -75,7 +108,11 @@ else if (tab == Tab.Recurring)
                         <h2>@s.Name</h2>
                         <DropdownMenu AriaLabel="@($"Acciones de {s.Name}")" Items="SourceMenu(s)" />
                     </header>
-                    <div class="income-card__amount"><MoneyText Amount="s.Amount" Currency="s.Currency" /></div>
+                    <div class="income-card__amount"><MoneyText Amount="s.NetAmount" Currency="s.Currency" /></div>
+                    @if (s.NetAmount != s.Amount)
+                    {
+                        <p class="text-muted">Bruto <MoneyText Amount="s.Amount" Currency="s.Currency" /> · Descuentos <MoneyText Amount="s.Amount - s.NetAmount" Currency="s.Currency" /></p>
+                    }
                     @if (s.NextRevision is { } next)
                     {
                         <p class="income-card__next">
@@ -89,6 +126,7 @@ else if (tab == Tab.Recurring)
                     <div class="income-card__meta">
                         <Badge Tone="Badge.BadgeTone.Blue" Icon="@Icons.Recurring">@UiLabels.FrequencyName(s.Frequency)</Badge>
                         <Badge Tone="status.Tone" Icon="@status.Icon">@status.Text</Badge>
+                        <Badge Tone="Badge.BadgeTone.Gray">@DeductionName(s)</Badge>
                         @if (s.AutoConfirm)
                         {
                             <Badge Tone="Badge.BadgeTone.Green" Icon="@Icons.Paid">Automático</Badge>
@@ -196,7 +234,20 @@ else
 
 <IncomeHistory Source="historySource" CurrentMonth="CurrentMonth" OnClose="() => historySourceId = null" OnSaved="CorrectionSavedAsync" />
 
-<IncomeForm Visible="showIncomeForm" Title="@(editingIncomeId is null ? (incomeInput.IncomeSourceId is null ? "Nuevo ingreso" : "Confirmar ingreso") : "Editar ingreso")"
+<SidePanel IsOpen="showBreakdown" Title="Desglose de deducciones" OnClose="() => showBreakdown = false">
+    <ChildContent>
+        <OverlayBody>
+            @foreach (var item in breakdown)
+            {
+                <h3>@item.Name</h3>
+                <PayrollSummary Payroll="item.Payroll" />
+            }
+            <p>Neto total con descuentos: <strong><MoneyText Amount="breakdown.Sum(b => b.Payroll.NetMonthly)" Currency="Currency.DOP" /></strong></p>
+        </OverlayBody>
+    </ChildContent>
+</SidePanel>
+
+<IncomeForm Proposed="proposed" Visible="showIncomeForm" Title="@(editingIncomeId is null ? (incomeInput.IncomeSourceId is null ? "Nuevo ingreso" : "Confirmar ingreso") : "Editar ingreso")"
             Model="incomeInput" Accounts="activeAccounts" ConfirmingText="@confirmingText" Error="@formError"
             OnSave="SaveIncomeAsync" OnCancel="CloseForms" />
 
@@ -232,6 +283,15 @@ else
     private IncomeSourceDto? editingSource;
     private string? pastWarning;
     private int? historySourceId;
+
+    private List<SourcePayrollDto> breakdown = new();
+    private List<MonthDeductionsDto> yearDeductions = new();
+    private bool showBreakdown;
+    private IncomeDeductionsInput? proposed;
+
+    private static string DeductionName(IncomeSourceDto s)
+        => s.AppliesSocialSecurity && s.AppliesIncomeTax ? "Asalariado"
+            : s.AppliesSocialSecurity || s.AppliesIncomeTax || s.OtherDeductionsMonthly > 0 ? "Personalizado" : "Sin deducciones";
 
     private DateOnly CurrentMonth => new(DateProvider.Today.Year, DateProvider.Today.Month, 1);
 
@@ -319,6 +379,8 @@ else
         {
             recurringTotal = await IncomeService.GetRecurringMonthlyTotalAsync();
             monthly = await IncomeService.GetMonthlyIncomeAsync(year, month);
+            breakdown = await IncomeService.GetPayrollBreakdownAsync(CurrentMonth.Year, CurrentMonth.Month);
+            yearDeductions = await IncomeService.GetDeductionsByMonthAsync(CurrentMonth.Year);
         }
         catch (InvalidOperationException ex)
         {
@@ -398,7 +460,10 @@ else
             EndDate = s.EndDate,
             IsActive = s.IsActive,
             DefaultAccountId = s.DefaultAccountId,
-            AutoConfirm = s.AutoConfirm
+            AutoConfirm = s.AutoConfirm,
+            AppliesSocialSecurity = s.AppliesSocialSecurity,
+            AppliesIncomeTax = s.AppliesIncomeTax,
+            OtherDeductionsMonthly = s.OtherDeductionsMonthly
         };
         showSourceForm = true;
     }
@@ -471,6 +536,7 @@ else
         ClearMessages();
         editingIncomeId = null;
         confirmingText = null;
+        proposed = null;
         var today = DateProvider.Today;
         var inShownMonth = today.Year == year && today.Month == month;
         incomeInput = new IncomeInput
@@ -486,6 +552,7 @@ else
         ClearMessages();
         editingIncomeId = i.Id;
         confirmingText = null;
+        proposed = i.Deductions;
         incomeInput = new IncomeInput
         {
             Description = i.Description,
@@ -512,6 +579,7 @@ else
             : account.Currency == baseCurrency ? e.AmountInBase
             : 0m;
 
+        proposed = account?.Currency == e.Currency ? e.Deductions : null;
         var today = DateProvider.Today;
         confirmingText = $"Confirmando «{e.Name}» del {UiLabels.ShortDate(e.Date)}. Cambia el monto o la cuenta si llegó distinto.";
         incomeInput = new IncomeInput

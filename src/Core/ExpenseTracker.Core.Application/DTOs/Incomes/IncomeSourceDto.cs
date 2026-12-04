@@ -11,6 +11,12 @@ public class IncomeSourceDto
     public decimal Amount { get; set; }
     public Currency Currency { get; set; }
     public Frequency Frequency { get; set; }
+    public bool AppliesSocialSecurity { get; set; }
+    public bool AppliesIncomeTax { get; set; }
+    public decimal OtherDeductionsMonthly { get; set; }
+
+    /// <summary>What is left of <see cref="Amount"/> after the deductions of this month, in the same currency.</summary>
+    public decimal NetAmount { get; set; }
 
     public DateOnly StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
@@ -33,6 +39,9 @@ public class IncomeRevisionDto
     public Currency Currency { get; set; }
     public Frequency Frequency { get; set; }
     public string? Note { get; set; }
+    public bool AppliesSocialSecurity { get; set; }
+    public bool AppliesIncomeTax { get; set; }
+    public decimal OtherDeductionsMonthly { get; set; }
 }
 
 public class IncomeOccurrenceDto
@@ -43,4 +52,5 @@ public class IncomeOccurrenceDto
     public decimal Amount { get; set; }
     public Currency Currency { get; set; }
     public decimal AmountInBase { get; set; }
+    public IncomeDeductionsInput? Deductions { get; set; }
 }

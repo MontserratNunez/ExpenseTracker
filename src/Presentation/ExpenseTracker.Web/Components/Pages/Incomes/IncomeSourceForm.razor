@@ -11,7 +11,11 @@
 
             <AppInput Label="Nombre" Placeholder="Sueldo trabajo" @bind-Value="Model.Name" />
 
-            <MoneyInput Label="Monto" @bind-Amount="Model.Amount" @bind-Currency="Model.Currency" />
+            <MoneyInput Label="@(Withheld ? "Sueldo bruto" : "Monto")" @bind-Amount="Model.Amount" @bind-Currency="Model.Currency" />
+            @if (Withheld)
+            {
+                <p class="form-field__hint">Monto antes de descuentos, como aparece en tu contrato.</p>
+            }
 
             <AppSelect TValue="Frequency" Label="Frecuencia" @bind-Value="Model.Frequency">
                 @foreach (var frequency in Enum.GetValues<Frequency>())
@@ -19,6 +23,10 @@
                     <option value="@frequency">@UiLabels.FrequencyName(frequency)</option>
                 }
             </AppSelect>
+
+            <DeductionFields @key="Model" IdPrefix="source" @bind-SocialSecurity="Model.AppliesSocialSecurity"
+                             @bind-IncomeTax="Model.AppliesIncomeTax" @bind-Other="Model.OtherDeductionsMonthly" />
+            <PayrollPreview Model="Model" Month="CurrentMonth" />
 
             @if (ValuesChanged)
             {
@@ -118,7 +126,11 @@
     private IncomeSourceInput? seenModel;
 
     private bool ValuesChanged => Original is not null
-        && (Model.Amount != Original.Amount || Model.Currency != Original.Currency || Model.Frequency != Original.Frequency);
+        && (Model.Amount != Original.Amount || Model.Currency != Original.Currency || Model.Frequency != Original.Frequency
+            || Model.AppliesSocialSecurity != Original.AppliesSocialSecurity || Model.AppliesIncomeTax != Original.AppliesIncomeTax
+            || Model.OtherDeductionsMonthly != Original.OtherDeductionsMonthly);
+
+    private bool Withheld => Model.AppliesSocialSecurity || Model.AppliesIncomeTax;
 
     protected override void OnParametersSet()
     {

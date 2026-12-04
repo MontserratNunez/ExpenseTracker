@@ -40,7 +40,10 @@ public class FakeIncomeSourceRepository : FakeRepository<IncomeSource>, IIncomeS
             Amount = r.Amount,
             Currency = r.Currency,
             Frequency = r.Frequency,
-            Note = r.Note
+            Note = r.Note,
+            AppliesSocialSecurity = r.AppliesSocialSecurity,
+            AppliesIncomeTax = r.AppliesIncomeTax,
+            OtherDeductionsMonthly = r.OtherDeductionsMonthly
         }).ToList()
     };
 }

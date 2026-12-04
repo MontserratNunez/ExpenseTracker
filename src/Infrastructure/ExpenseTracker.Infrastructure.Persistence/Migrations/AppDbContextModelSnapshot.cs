@@ -856,6 +856,10 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                     b.Property<int>("AccountId")
                         .HasColumnType("int");
 
+                    b.Property<decimal>("AfpAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -875,6 +879,11 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
 
+                    b.Property<string>("DeductionMode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -884,14 +893,30 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                         .HasPrecision(18, 6)
                         .HasColumnType("decimal(18,6)");
 
+                    b.Property<decimal>("GrossAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<int?>("IncomeSourceId")
                         .HasColumnType("int");
 
                     b.Property<bool>("IsReconciled")
                         .HasColumnType("bit");
 
+                    b.Property<decimal>("IsrAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<DateOnly?>("OccurrenceDate")
                         .HasColumnType("date");
+
+                    b.Property<decimal>("OtherDeductions")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("SfsAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("datetime2");
@@ -974,6 +999,12 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<bool>("AppliesIncomeTax")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("AppliesSocialSecurity")
+                        .HasColumnType("bit");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -997,6 +1028,10 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<decimal>("OtherDeductionsMonthly")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -1011,6 +1046,163 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("IncomeSourceRevisions");
+                });
+
+            modelBuilder.Entity("ExpenseTracker.Core.Domain.Entities.IncomeTaxBracket", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("SYSUTCDATETIME()");
+
+                    b.Property<string>("CreatedBy")
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .HasDefaultValueSql("SUSER_SNAME()");
+
+                    b.Property<DateOnly>("EffectiveFrom")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("FixedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("FromAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("LegalReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Rate")
+                        .HasPrecision(9, 6)
+                        .HasColumnType("decimal(9,6)");
+
+                    b.Property<decimal?>("ToAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EffectiveFrom", "Order")
+                        .IsUnique();
+
+                    b.ToTable("IncomeTaxBrackets", "ref", t =>
+                        {
+                            t.HasCheckConstraint("CK_IncomeTaxBrackets_Range", "[ToAmount] IS NULL OR [ToAmount] > [FromAmount]");
+
+                            t.HasCheckConstraint("CK_IncomeTaxBrackets_Rate", "[Rate] >= 0 AND [Rate] < 1");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            EffectiveFrom = new DateOnly(2026, 1, 1),
+                            FixedAmount = 0m,
+                            FromAmount = 0m,
+                            LegalReference = "DGII DDG-AR1-2026-00001",
+                            Order = 1,
+                            Rate = 0m,
+                            ToAmount = 416220m
+                        },
+                        new
+                        {
+                            Id = 2,
+                            EffectiveFrom = new DateOnly(2026, 1, 1),
+                            FixedAmount = 0m,
+                            FromAmount = 416220m,
+                            LegalReference = "DGII DDG-AR1-2026-00001",
+                            Order = 2,
+                            Rate = 0.15m,
+                            ToAmount = 624329m
+                        },
+                        new
+                        {
+                            Id = 3,
+                            EffectiveFrom = new DateOnly(2026, 1, 1),
+                            FixedAmount = 31216m,
+                            FromAmount = 624329m,
+                            LegalReference = "DGII DDG-AR1-2026-00001",
+                            Order = 3,
+                            Rate = 0.20m,
+                            ToAmount = 867123m
+                        },
+                        new
+                        {
+                            Id = 4,
+                            EffectiveFrom = new DateOnly(2026, 1, 1),
+                            FixedAmount = 79776m,
+                            FromAmount = 867123m,
+                            LegalReference = "DGII DDG-AR1-2026-00001",
+                            Order = 4,
+                            Rate = 0.25m
+                        },
+                        new
+                        {
+                            Id = 5,
+                            EffectiveFrom = new DateOnly(2027, 1, 1),
+                            FixedAmount = 0m,
+                            FromAmount = 0m,
+                            LegalReference = "Ley 30-26 — verificar resolución DGII",
+                            Order = 1,
+                            Rate = 0m,
+                            ToAmount = 480000m
+                        },
+                        new
+                        {
+                            Id = 6,
+                            EffectiveFrom = new DateOnly(2027, 1, 1),
+                            FixedAmount = 0m,
+                            FromAmount = 480000m,
+                            LegalReference = "Ley 30-26 — verificar resolución DGII",
+                            Order = 2,
+                            Rate = 0.15m,
+                            ToAmount = 685000m
+                        },
+                        new
+                        {
+                            Id = 7,
+                            EffectiveFrom = new DateOnly(2027, 1, 1),
+                            FixedAmount = 30750m,
+                            FromAmount = 685000m,
+                            LegalReference = "Ley 30-26 — verificar resolución DGII",
+                            Order = 3,
+                            Rate = 0.20m,
+                            ToAmount = 910000m
+                        },
+                        new
+                        {
+                            Id = 8,
+                            EffectiveFrom = new DateOnly(2027, 1, 1),
+                            FixedAmount = 75750m,
+                            FromAmount = 910000m,
+                            LegalReference = "Ley 30-26 — verificar resolución DGII",
+                            Order = 4,
+                            Rate = 0.25m,
+                            ToAmount = 4800000m
+                        },
+                        new
+                        {
+                            Id = 9,
+                            EffectiveFrom = new DateOnly(2027, 1, 1),
+                            FixedAmount = 1048250m,
+                            FromAmount = 4800000m,
+                            LegalReference = "Ley 30-26 — verificar resolución DGII",
+                            Order = 5,
+                            Rate = 0.27m
+                        });
                 });
 
             modelBuilder.Entity("ExpenseTracker.Core.Domain.Entities.MonthClose", b =>
@@ -1029,6 +1221,14 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<decimal>("Deductions")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("GrossIncome")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<decimal>("Income")
                         .HasPrecision(18, 2)
@@ -1073,6 +1273,78 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("MonthCloses");
+                });
+
+            modelBuilder.Entity("ExpenseTracker.Core.Domain.Entities.PayrollDeductionRate", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("datetime2")
+                        .HasDefaultValueSql("SYSUTCDATETIME()");
+
+                    b.Property<string>("CreatedBy")
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .HasDefaultValueSql("SUSER_SNAME()");
+
+                    b.Property<DateOnly>("EffectiveFrom")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("EmployeeRate")
+                        .HasPrecision(9, 6)
+                        .HasColumnType("decimal(9,6)");
+
+                    b.Property<string>("LegalReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("MonthlySalaryCap")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code", "EffectiveFrom")
+                        .IsUnique();
+
+                    b.ToTable("PayrollDeductionRates", "ref", t =>
+                        {
+                            t.HasCheckConstraint("CK_PayrollDeductionRates_Cap", "[MonthlySalaryCap] > 0");
+
+                            t.HasCheckConstraint("CK_PayrollDeductionRates_Rate", "[EmployeeRate] >= 0 AND [EmployeeRate] < 1");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Code = "SFS",
+                            EffectiveFrom = new DateOnly(2026, 2, 1),
+                            EmployeeRate = 0.0304m,
+                            LegalReference = "Resolución TSS 01-2025",
+                            MonthlySalaryCap = 232230m
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Code = "AFP",
+                            EffectiveFrom = new DateOnly(2026, 2, 1),
+                            EmployeeRate = 0.0287m,
+                            LegalReference = "Resolución TSS 01-2025",
+                            MonthlySalaryCap = 464460m
+                        });
                 });
 
             modelBuilder.Entity("ExpenseTracker.Core.Domain.Entities.RecurringExpense", b =>

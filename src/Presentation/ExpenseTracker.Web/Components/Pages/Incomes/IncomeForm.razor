@@ -23,7 +23,32 @@
                 }
             </AppSelect>
 
-            <MoneyInput Label="Monto" @bind-Amount="Model.Amount" Currency="CurrencyOfAccount" ShowCurrencySelector="false" />
+            @if (Proposed is not null)
+            {
+                <label class="plan-check">
+                    <input type="checkbox" checked="@(Model.Deductions is not null)" @onchange="e => Adjust(e.Value is true)" />
+                    Ajustar al volante de pago
+                </label>
+            }
+            @if (Model.Deductions is { } parts)
+            {
+                <div class="form-grid">
+                    @foreach (var field in Fields)
+                    {
+                        var f = field;
+                        <div class="form-field">
+                            <label class="form-field__label" for="slip-@f.Id">@f.Label</label>
+                            <input id="slip-@f.Id" class="field" type="number" min="0" step="0.01" value="@f.Get(parts)"
+                                   @onchange="e => SetPart(f.Set, e)" />
+                        </div>
+                    }
+                </div>
+                <p>Neto recibido: <strong><MoneyText Amount="parts.Net" Currency="CurrencyOfAccount" /></strong></p>
+            }
+            else
+            {
+                <MoneyInput Label="Monto" @bind-Amount="Model.Amount" Currency="CurrencyOfAccount" ShowCurrencySelector="false" />
+            }
 
             <AppDate TValue="DateOnly" Label="Fecha" @bind-Value="Model.Date" />
         </OverlayBody>
@@ -60,6 +85,51 @@
 
     [Parameter]
     public EventCallback OnCancel { get; set; }
+
+    /// <summary>The calculated deductions that can be adjusted; null when there are none.</summary>
+    [Parameter]
+    public IncomeDeductionsInput? Proposed { get; set; }
+
+    private sealed class SlipField
+    {
+        public SlipField(string id, string label, Func<IncomeDeductionsInput, decimal> get, Action<IncomeDeductionsInput, decimal> set)
+        {
+            Id = id;
+            Label = label;
+            Get = get;
+            Set = set;
+        }
+
+        public string Id { get; }
+        public string Label { get; }
+        public Func<IncomeDeductionsInput, decimal> Get { get; }
+        public Action<IncomeDeductionsInput, decimal> Set { get; }
+    }
+
+    private static readonly SlipField[] Fields =
+    {
+        new("gross", "Bruto", d => d.Gross, (d, v) => d.Gross = v),
+        new("sfs", "SFS", d => d.Sfs, (d, v) => d.Sfs = v),
+        new("afp", "AFP", d => d.Afp, (d, v) => d.Afp = v),
+        new("isr", "ISR", d => d.Isr, (d, v) => d.Isr = v),
+        new("other", "Otros", d => d.Other, (d, v) => d.Other = v)
+    };
+
+    private void Adjust(bool on)
+    {
+        Model.Deductions = on && Proposed is { } p
+            ? new IncomeDeductionsInput { Gross = p.Gross, Sfs = p.Sfs, Afp = p.Afp, Isr = p.Isr, Other = p.Other }
+            : null;
+        if (Model.Deductions is { } parts)
+            Model.Amount = parts.Net;
+    }
+
+    private void SetPart(Action<IncomeDeductionsInput, decimal> set, ChangeEventArgs e)
+    {
+        decimal.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var value);
+        set(Model.Deductions!, value);
+        Model.Amount = Model.Deductions!.Net;
+    }
 
     private ExpenseTracker.Core.Domain.Enums.Currency CurrencyOfAccount
         => Accounts.FirstOrDefault(a => a.Id == Model.AccountId)?.Currency ?? ExpenseTracker.Core.Domain.Enums.Currency.DOP;

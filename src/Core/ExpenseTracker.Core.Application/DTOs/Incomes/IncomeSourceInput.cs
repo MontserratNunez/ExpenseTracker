@@ -14,6 +14,10 @@ public class IncomeSourceInput
     [Display(Name = "Monto")]
     public decimal Amount { get; set; }
 
+    public bool AppliesSocialSecurity { get; set; }
+    public bool AppliesIncomeTax { get; set; }
+    public decimal OtherDeductionsMonthly { get; set; }
+
     [Display(Name = "Moneda")]
     public Currency Currency { get; set; } = Currency.DOP;
 

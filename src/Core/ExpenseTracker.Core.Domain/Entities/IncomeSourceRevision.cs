@@ -10,7 +10,17 @@ public class IncomeSourceRevision : UserOwnedEntity
     /// <summary>Always day 1: a change applies to whole months.</summary>
     public DateOnly EffectiveFrom { get; set; }
 
+    /// <summary>Gross: before any deduction.</summary>
     public decimal Amount { get; set; }
+
+    /// <summary>SFS and AFP are withheld.</summary>
+    public bool AppliesSocialSecurity { get; set; }
+
+    public bool AppliesIncomeTax { get; set; }
+
+    /// <summary>Other fixed payroll discounts per month (DOP). They do not change the tax base.</summary>
+    public decimal OtherDeductionsMonthly { get; set; }
+
     public Currency Currency { get; set; }
     public Frequency Frequency { get; set; } = Frequency.Monthly;
     public string? Note { get; set; }

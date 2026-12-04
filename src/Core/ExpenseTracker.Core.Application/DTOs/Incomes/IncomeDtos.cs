@@ -15,6 +15,21 @@ public class IncomeDto
     public int AccountId { get; set; }
     public int? IncomeSourceId { get; set; }
     public DateOnly? OccurrenceDate { get; set; }
+
+    public IncomeDeductionMode DeductionMode { get; set; }
+    public IncomeDeductionsInput? Deductions { get; set; }
+}
+
+/// <summary>Gross and discounts of one payment, in the currency it is received in.</summary>
+public class IncomeDeductionsInput
+{
+    public decimal Gross { get; set; }
+    public decimal Sfs { get; set; }
+    public decimal Afp { get; set; }
+    public decimal Isr { get; set; }
+    public decimal Other { get; set; }
+
+    public decimal Net => Gross - Sfs - Afp - Isr - Other;
 }
 
 public class IncomeInput
@@ -40,6 +55,9 @@ public class IncomeInput
     public int? IncomeSourceId { get; set; }
 
     public DateOnly? OccurrenceDate { get; set; }
+
+    /// <summary>Only when the user adjusts to the pay slip: the amount is then their net.</summary>
+    public IncomeDeductionsInput? Deductions { get; set; }
 }
 
 /// <summary>An occurrence of a recurring source that has not been confirmed or skipped.</summary>
@@ -56,6 +74,10 @@ public class ExpectedIncomeDto
 
     public Currency Currency { get; set; }
     public decimal AmountInBase { get; set; }
+
+    /// <summary>Null when nothing is withheld. <see cref="Amount"/> is the net.</summary>
+    public IncomeDeductionsInput? Deductions { get; set; }
+
     public int? DefaultAccountId { get; set; }
 
     /// <summary>Scheduled or ToConfirm.</summary>

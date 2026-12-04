@@ -1,5 +1,6 @@
 using ExpenseTracker.Core.Application.DTOs.Incomes;
 using ExpenseTracker.Core.Domain.Entities;
+using ExpenseTracker.Core.Domain.Enums;
 using ExpenseTracker.Core.Domain.Helpers;
 
 namespace ExpenseTracker.Core.Application.Services;
@@ -12,8 +13,11 @@ public class IncomeSnapshot
 {
     private readonly CurrencyConverter _converter;
 
-    public IncomeSnapshot(List<IncomeSource> sources, CurrencyConverter converter)
+    private readonly PayrollTables _payroll;
+
+    public IncomeSnapshot(List<IncomeSource> sources, CurrencyConverter converter, PayrollTables? payroll = null)
     {
+        _payroll = payroll ?? PayrollTables.Empty;
         Sources = sources.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         _converter = converter;
     }
@@ -42,7 +46,7 @@ public class IncomeSnapshot
             {
                 var revision = s.GetRevision(first)!;
                 return RecurrenceCalculator.ToMonthlyAmount(
-                    _converter.ToBase(revision.Amount, revision.Currency, first), revision.Frequency);
+                    _converter.ToBase(Net(revision, first), revision.Currency, first), revision.Frequency);
             });
     }
 
@@ -64,14 +68,16 @@ public class IncomeSnapshot
 
                 foreach (var date in RecurrenceCalculator.GetOccurrences(source.StartDate, revision.Frequency, source.EndDate, start, end))
                 {
+                    var net = Net(revision, month);
                     result.Add(new IncomeOccurrenceDto
                     {
                         SourceId = source.Id,
                         Name = source.Name,
                         Date = date,
-                        Amount = revision.Amount,
+                        Amount = net,
                         Currency = revision.Currency,
-                        AmountInBase = _converter.ToBase(revision.Amount, revision.Currency, date)
+                        AmountInBase = _converter.ToBase(net, revision.Currency, date),
+                        Deductions = PerPayment(revision, month)
                     });
                 }
             }
@@ -79,6 +85,44 @@ public class IncomeSnapshot
 
         return result;
     }
+
+    /// <summary>
+    /// Deductions of a revision in a month, over its monthly gross in DOP. Null when nothing is withheld. A biweekly
+    /// salary is two payments a month for the payroll.
+    /// </summary>
+    public PayrollDeductionResult? Payroll(IncomeSourceRevision revision, DateOnly month)
+    {
+        if (!revision.AppliesSocialSecurity && !revision.AppliesIncomeTax && revision.OtherDeductionsMonthly == 0)
+            return null;
+
+        var gross = revision.Frequency == Frequency.Biweekly
+            ? revision.Amount * 2m
+            : RecurrenceCalculator.ToMonthlyAmount(revision.Amount, revision.Frequency);
+        if (revision.Currency != Currency.DOP)
+            gross = Math.Round(_converter.ToBase(gross, revision.Currency, month) / _converter.ToBase(1m, Currency.DOP, month), 2, MidpointRounding.AwayFromZero);
+
+        return PayrollDeductionCalculator.Calculate(
+            gross, revision.AppliesSocialSecurity, revision.AppliesIncomeTax, revision.OtherDeductionsMonthly, _payroll, month);
+    }
+
+    /// <summary>The share of the monthly figures that belongs to one payment, in the currency of the revision.</summary>
+    private IncomeDeductionsInput? PerPayment(IncomeSourceRevision revision, DateOnly month)
+    {
+        if (Payroll(revision, month) is not { GrossMonthly: > 0 } payroll)
+            return null;
+
+        decimal Share(decimal value) => Math.Round(revision.Amount * value / payroll.GrossMonthly, 2, MidpointRounding.AwayFromZero);
+        var parts = new IncomeDeductionsInput
+        {
+            Gross = revision.Amount, Sfs = Share(payroll.Sfs), Afp = Share(payroll.Afp), Isr = Share(payroll.Isr)
+        };
+        // The rest goes here so the parts add up to the net exactly.
+        parts.Other = revision.Amount - parts.Sfs - parts.Afp - parts.Isr - Share(payroll.NetMonthly);
+        return parts;
+    }
+
+    private decimal Net(IncomeSourceRevision revision, DateOnly month)
+        => PerPayment(revision, month)?.Net ?? revision.Amount;
 
     public IncomeBasesDto Bases(int year, int month) => new()
     {

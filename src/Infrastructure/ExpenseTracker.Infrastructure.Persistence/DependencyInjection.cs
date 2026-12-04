@@ -29,6 +29,8 @@ public static class DependencyInjection
         services.AddScoped<IIncomeSourceRepository, IncomeSourceRepository>();
         services.AddScoped<IBudgetPlanRepository, BudgetPlanRepository>();
         services.AddScoped<IUserDataSeeder, UserDataSeeder>();
+        services.AddMemoryCache();
+        services.AddScoped<IPayrollReferenceProvider, PayrollReferenceProvider>();
 
         return services;
     }

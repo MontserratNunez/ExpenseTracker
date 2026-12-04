@@ -86,9 +86,9 @@ public class MonthCloseService
         var closes = (await _closes.ListAsync()).OrderByDescending(c => c.Year).ThenByDescending(c => c.Month).ToList();
         foreach (var close in closes)
         {
-            var before = (close.Income, close.Used, close.Saved, close.SavingsTarget, close.BudgetPlanId, close.NetWorth);
+            var before = (close.GrossIncome, close.Deductions, close.Income, close.Used, close.Saved, close.SavingsTarget, close.BudgetPlanId, close.NetWorth);
             await FillAsync(close);
-            if (before != (close.Income, close.Used, close.Saved, close.SavingsTarget, close.BudgetPlanId, close.NetWorth))
+            if (before != (close.GrossIncome, close.Deductions, close.Income, close.Used, close.Saved, close.SavingsTarget, close.BudgetPlanId, close.NetWorth))
                 await _closes.UpdateAsync(close);
             await SaveBalancesAsync(close.Year, close.Month);
         }
@@ -139,6 +139,9 @@ public class MonthCloseService
         var status = await _budget.GetPlanStatusAsync(close.Year, close.Month);
 
         close.Income = (await _income.GetMonthlyIncomeAsync(close.Year, close.Month)).Total;
+        var withheld = (await _income.GetDeductionsByMonthAsync(close.Year))[close.Month - 1];
+        close.GrossIncome = withheld.Gross;
+        close.Deductions = withheld.Total;
         close.Used = (await _ledger.GetMonthAsync(close.Year, close.Month)).Where(i => i.Status == LedgerStatus.Spent).Sum(i => i.AmountInBase);
         close.Saved = close.Income - close.Used;
         close.SavingsTarget = status.Savings?.Reserve ?? 0m;

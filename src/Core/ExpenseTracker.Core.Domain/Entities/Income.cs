@@ -12,6 +12,15 @@ public class Income : UserOwnedEntity
     public decimal Amount { get; set; }
 
     public Currency Currency { get; set; }
+
+    // The picture of the calculation when it arrived. Amount is the net received.
+    public decimal GrossAmount { get; set; }
+    public decimal SfsAmount { get; set; }
+    public decimal AfpAmount { get; set; }
+    public decimal IsrAmount { get; set; }
+    public decimal OtherDeductions { get; set; }
+    public IncomeDeductionMode DeductionMode { get; set; } = IncomeDeductionMode.NetEntered;
+
     public decimal AmountInBase { get; set; }
     public decimal ExchangeRateUsed { get; set; } = 1m;
     public DateOnly Date { get; set; }

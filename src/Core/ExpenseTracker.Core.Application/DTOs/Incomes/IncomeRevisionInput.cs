@@ -15,6 +15,9 @@ public class IncomeRevisionInput
     public Currency Currency { get; set; } = Currency.DOP;
     public Frequency Frequency { get; set; } = Frequency.Monthly;
     public string? Note { get; set; }
+    public bool AppliesSocialSecurity { get; set; }
+    public bool AppliesIncomeTax { get; set; }
+    public decimal OtherDeductionsMonthly { get; set; }
 }
 
 /// <summary>The past months whose income would change.</summary>

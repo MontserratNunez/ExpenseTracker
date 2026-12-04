@@ -393,7 +393,7 @@ else if (plan is not null)
     private string? BaseText(CategoryPlanDto c)
         => c.AllocationType != AllocationType.PercentageOfIncome
             ? null
-            : $"{c.Value:0.##} % de {MoneyFormatter.Format(c.BaseAmount, baseCurrency)} " +
+            : $"{c.Value:0.##} % de {MoneyFormatter.Format(c.BaseAmount, baseCurrency)} (neto) " +
               $"({c.BaseName ?? "todos los ingresos"}, {UiLabels.MonthYear(new DateOnly(year, month, 1))})";
 
     private string EditTitle(CategoryPlanDto c)

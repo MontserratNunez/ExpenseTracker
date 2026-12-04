@@ -10,6 +10,8 @@ public class MonthCloseConfiguration : IEntityTypeConfiguration<MonthClose>
     {
         builder.ConfigureOwned();
         builder.Property(e => e.Income).HasPrecision(18, 2);
+        builder.Property(e => e.GrossIncome).HasPrecision(18, 2);
+        builder.Property(e => e.Deductions).HasPrecision(18, 2);
         builder.Property(e => e.Used).HasPrecision(18, 2);
         builder.Property(e => e.Saved).HasPrecision(18, 2);
         builder.Property(e => e.SavingsTarget).HasPrecision(18, 2);

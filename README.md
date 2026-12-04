@@ -111,6 +111,14 @@ Después de migrar:
 - Las deudas de tarjeta pasan a **Tarjetas**, con corte y pago el día 1 y la marca "Revisar" (edítalas para corregir los días). Sus pagos pasan a ser pagos de tarjeta y dejan de contar como gasto.
 - Una base que ya había aplicado la migración de la fase 20 conserva esas deudas como préstamos: no se pueden distinguir.
 
+## Deducciones de ley (SFS, AFP e ISR)
+
+En **Ingresos**, cada fuente indica si su monto es un sueldo bruto con descuentos; la app usa el **neto** en todas partes. Las tasas, topes y escalas viven en el esquema `ref` con fecha de vigencia y la app solo los lee: cómo actualizarlos está en [database/reference-data](database/reference-data/README.md).
+
+En producción la app debe conectarse con un login propio (no `sa`) con los permisos de [database/permissions.sql](database/permissions.sql), y las migraciones aplicarse con otro login (`ApplyMigrationsOnStartup=false` en la app). El `docker-compose.yml` de desarrollo sigue usando `sa`.
+
+Son estimaciones para planificar; el certificado del empleador es el oficial.
+
 ## Docker
 
 ```bash

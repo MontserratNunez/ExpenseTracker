@@ -1,0 +1,79 @@
+@* Which payroll deductions an income has. The rates are never typed: they come from the reference data. *@
+<fieldset class="deductions">
+    <legend>¿Qué descuentos de ley aplica?</legend>
+    <div class="deductions__modes">
+        @foreach (var option in Modes)
+        {
+            <label class="plan-check">
+                <input type="radio" name="@($"{IdPrefix}-mode")" checked="@(mode == option.Value)" @onchange="() => SelectAsync(option.Value)" />
+                @option.Label
+            </label>
+        }
+    </div>
+
+    @if (mode == Mode.Custom)
+    {
+        <label class="plan-check">
+            <input type="checkbox" checked="@SocialSecurity" @onchange="e => SocialSecurityChanged.InvokeAsync(e.Value is true)" />
+            Seguridad social (SFS + AFP)
+        </label>
+        <label class="plan-check">
+            <input type="checkbox" checked="@IncomeTax" @onchange="e => IncomeTaxChanged.InvokeAsync(e.Value is true)" />
+            ISR
+        </label>
+    }
+
+    <details open="@(Other > 0)">
+        <summary>Otros descuentos de nómina (opcional)</summary>
+        <label class="form-field__label" for="@($"{IdPrefix}-other")">Otros descuentos al mes (RD$)</label>
+        <input id="@($"{IdPrefix}-other")" class="field" type="number" min="0" step="0.01" value="@Other"
+               @onchange="OtherInputAsync" />
+        <p class="form-field__hint">Seguro complementario, cooperativa o préstamo de nómina.</p>
+    </details>
+</fieldset>
+
+@code {
+    private enum Mode { None, Salaried, Custom }
+
+    private static readonly (Mode Value, string Label)[] Modes =
+    {
+        (Mode.None, "Sin deducciones"),
+        (Mode.Salaried, "Asalariado (SFS, AFP e ISR)"),
+        (Mode.Custom, "Personalizado")
+    };
+
+    [Parameter] public string IdPrefix { get; set; } = "deductions";
+    [Parameter] public bool SocialSecurity { get; set; }
+    [Parameter] public EventCallback<bool> SocialSecurityChanged { get; set; }
+    [Parameter] public bool IncomeTax { get; set; }
+    [Parameter] public EventCallback<bool> IncomeTaxChanged { get; set; }
+    [Parameter] public decimal Other { get; set; }
+    [Parameter] public EventCallback<decimal> OtherChanged { get; set; }
+
+    private Mode mode;
+    private bool chosen;
+
+    // "Custom" stays chosen even when its two switches match one of the shortcuts.
+    protected override void OnParametersSet()
+    {
+        if (chosen && mode == Mode.Custom)
+            return;
+
+        mode = SocialSecurity && IncomeTax ? Mode.Salaried : SocialSecurity || IncomeTax ? Mode.Custom : Mode.None;
+    }
+
+    private async Task SelectAsync(Mode value)
+    {
+        mode = value;
+        chosen = true;
+        if (value == Mode.Custom)
+            return;
+
+        await SocialSecurityChanged.InvokeAsync(value == Mode.Salaried);
+        await IncomeTaxChanged.InvokeAsync(value == Mode.Salaried);
+    }
+
+    private Task OtherInputAsync(ChangeEventArgs e)
+        => OtherChanged.InvokeAsync(
+            decimal.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : 0m);
+}
