@@ -1,0 +1,30 @@
+@using ExpenseTracker.Web.Services
+@implements IDisposable
+@inject IServiceProvider Services
+
+@* The one place that asks before changing a closed month. It lives in the layout, over any open form. *@
+@if (guard?.Question is { } question)
+{
+    <ConfirmDialog Visible="true" Title="Mes cerrado" Message="@question" ConfirmText="Cambiar de todos modos"
+                   OnConfirm="() => guard.Answer(true)" OnCancel="() => guard.Answer(false)" />
+}
+
+@code {
+    private ClosedMonthGuard? guard;
+
+    // Optional so the layout can be rendered on its own (component tests).
+    protected override void OnInitialized()
+    {
+        guard = (ClosedMonthGuard?)Services.GetService(typeof(ClosedMonthGuard));
+        if (guard is not null)
+            guard.Changed += Refresh;
+    }
+
+    private void Refresh() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (guard is not null)
+            guard.Changed -= Refresh;
+    }
+}

@@ -50,6 +50,9 @@ public class Expense : UserOwnedEntity
 
     public string? Notes { get; set; }
 
+    /// <summary>Checked against the statement of the bank.</summary>
+    public bool IsReconciled { get; set; }
+
     /// <summary>Counts for the month: a refund lowers the spending.</summary>
     public decimal SignedAmountInBase => IsRefund ? -AmountInBase : AmountInBase;
 

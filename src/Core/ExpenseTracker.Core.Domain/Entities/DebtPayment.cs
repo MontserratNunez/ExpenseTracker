@@ -23,4 +23,7 @@ public class DebtPayment : UserOwnedEntity
     public decimal OtherCharges { get; set; }
 
     public string? Notes { get; set; }
+
+    /// <summary>Checked against the statement of the bank.</summary>
+    public bool IsReconciled { get; set; }
 }

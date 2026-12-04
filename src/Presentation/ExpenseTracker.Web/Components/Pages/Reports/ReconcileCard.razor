@@ -1,0 +1,107 @@
+@page "/tarjetas/{id:int}/conciliar"
+@using ExpenseTracker.Core.Application.DTOs.CreditCards
+@using ExpenseTracker.Core.Application.DTOs.Reports
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Application.Services
+@inject CreditCardService CardService
+@inject ReconciliationService Reconciliation
+
+<PageTitle>Conciliar tarjeta · Expense Tracker</PageTitle>
+
+<p class="debt-back"><a href="/tarjetas/@Id"><AppIcon Name="@Icons.Previous" Size="14" /> Volver a la tarjeta</a></p>
+<PageHeader Title="@($"Conciliar {card?.Name}")" Subtitle="Compara el saldo al corte de tu estado con el calculado." />
+
+<ErrorAlert @bind-Message="error" />
+
+@if (card is not null)
+{
+    <div class="report-filters">
+        <label>
+            Moneda
+            <select class="field" @bind="balanceId" @bind:after="Reset">
+                @foreach (var balance in card.Balances)
+                {
+                    <option value="@balance.Id">@balance.Currency</option>
+                }
+            </select>
+        </label>
+        <label>
+            Fecha de corte
+            <input type="date" class="field" @bind="date" @bind:after="Reset" />
+        </label>
+        <label>
+            Saldo al corte del estado
+            <input class="field" inputmode="decimal" @bind="statementText" @bind:event="oninput" @bind:after="Reset" />
+        </label>
+    </div>
+
+    <AppButton OnClick="CheckAsync">Comparar</AppButton>
+
+    @if (check is not null && Selected is { } selected)
+    {
+        <InlineAlert Tone="@(check.Difference == 0 ? InlineAlert.AlertTone.Info : InlineAlert.AlertTone.Warning)" Class="mb-4">
+            Calculado: <MoneyText Amount="check.Calculated" Currency="selected.Currency" />.
+            Diferencia: <MoneyText Amount="check.Difference" Currency="selected.Currency" />.
+            @check.Suggestion
+            @if (check.Difference != 0)
+            {
+                @(" ")<a href="/tarjetas/@Id">Registrar lo que falta</a>
+            }
+        </InlineAlert>
+    }
+}
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    private CreditCardDto? card;
+    private CardCheckDto? check;
+    private int balanceId;
+    private DateOnly date;
+    private string statementText = string.Empty;
+    private string? error;
+
+    private CreditCardBalanceDto? Selected => card?.Balances.FirstOrDefault(b => b.Id == balanceId);
+
+    protected override async Task OnInitializedAsync()
+    {
+        card = await CardService.GetByIdAsync(Id);
+        if (card is null || card.Balances.Count == 0)
+        {
+            error = "La tarjeta no existe.";
+            return;
+        }
+
+        balanceId = card.Balances[0].Id;
+        date = card.Balances[0].LastStatementDate;
+    }
+
+    private void Reset() => check = null;
+
+    private async Task CheckAsync()
+    {
+        error = null;
+        check = null;
+        if (string.IsNullOrWhiteSpace(statementText))
+        {
+            error = "Escribe el saldo del estado.";
+            return;
+        }
+
+        if (!MoneyParser.TryParse(statementText, out var amount, out var parseError))
+        {
+            error = parseError;
+            return;
+        }
+
+        try
+        {
+            check = await Reconciliation.CheckCardAsync(balanceId, date, amount);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

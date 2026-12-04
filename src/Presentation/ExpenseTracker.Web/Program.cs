@@ -39,6 +39,7 @@ builder.Services.AddAuthorization();
 builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddSingleton<IDateProvider, SystemDateProvider>();
 builder.Services.AddScoped<ToastService>();
+builder.Services.AddScoped<ClosedMonthGuard>();
 builder.Services.AddScoped<ChartAnimationState>();
 builder.Services.AddScoped<ShortcutService>();
 builder.Services.AddScoped<UiInterop>();

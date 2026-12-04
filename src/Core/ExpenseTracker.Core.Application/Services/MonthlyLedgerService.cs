@@ -166,6 +166,7 @@ public class MonthlyLedgerService
                 Amount = payment.Amount,
                 Currency = debt.Currency,
                 AmountInBase = converter.ToBase(payment.Amount, debt.Currency, payment.Date),
+                AccountId = payment.FromAccountId,
                 Notes = payment.Notes
             });
         }

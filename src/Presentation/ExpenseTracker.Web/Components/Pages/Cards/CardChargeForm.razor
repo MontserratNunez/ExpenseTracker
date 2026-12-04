@@ -5,6 +5,7 @@
 @using ExpenseTracker.Core.Application.Interfaces
 @using ExpenseTracker.Core.Application.Services
 @inject CreditCardService CardService
+@inject ExpenseTracker.Web.Services.ClosedMonthGuard ClosedMonths
 @inject ExpenseService ExpenseService
 @inject IDateProvider DateProvider
 
@@ -101,6 +102,9 @@
             error = parseError;
             return;
         }
+
+        if (!await ClosedMonths.ConfirmAsync(date))
+            return;
 
         try
         {

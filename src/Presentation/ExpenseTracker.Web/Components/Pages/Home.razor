@@ -14,6 +14,8 @@
 @inject ChartAnimationState ChartAnimation
 @inject PendingConfirmationService Pending
 @inject ToastService Toasts
+@inject MonthCloseService Closes
+@inject ClosedMonthGuard ClosedMonths
 
 <PageTitle>Inicio · Expense Tracker</PageTitle>
 
@@ -35,6 +37,18 @@
 }
 else if (data is not null)
 {
+    @if (closeProposal is not null)
+    {
+        <InlineAlert Tone="InlineAlert.AlertTone.Info" Class="mb-4">
+            Cierra @UiLabels.MonthName(closeProposal.Month).ToLower() para guardar cómo terminó.
+            @if (closeProposal.PendingCount > 0)
+            {
+                <text>Antes hay @closeProposal.PendingCount por confirmar.</text>
+            }
+            <a href="/reportes">Cerrar el mes</a>
+        </InlineAlert>
+    }
+
     @if (data.IsDeficit)
     {
         <InlineAlert Tone="InlineAlert.AlertTone.Danger" Class="mb-4">
@@ -367,6 +381,7 @@ else if (data is not null)
 
 @code {
     private bool confirmPending;
+    private ExpenseTracker.Core.Application.DTOs.Reports.CloseProposalDto? closeProposal;
     private PendingConfirmationDto? pendingItem;
     private string pendingMessage = string.Empty;
 
@@ -437,6 +452,7 @@ else if (data is not null)
 
             baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
             data = await DashboardService.GetAsync();
+            closeProposal = await Closes.GetProposalAsync();
             animateChart = ChartAnimation.ShouldAnimate("home-donut");
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
@@ -463,6 +479,9 @@ else if (data is not null)
 
         try
         {
+            if (!await ClosedMonths.ConfirmAsync(pendingItem.OccurrenceDate))
+                return;
+
             await Pending.ConfirmAsync(pendingItem);
             Toasts.ShowSuccess($"«{pendingItem.Name}» confirmado.");
             data = await DashboardService.GetAsync();

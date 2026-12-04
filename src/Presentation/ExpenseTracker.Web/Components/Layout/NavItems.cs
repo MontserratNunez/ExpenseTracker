@@ -41,11 +41,12 @@ public static class NavItems
     public static readonly NavItem Budget = new("plan", "Plan", Icons.Budget, Icons.BudgetActive);
     public static readonly NavItem Goals = new("metas", "Metas", Icons.Goals);
     public static readonly NavItem Forecast = new("estimaciones", "Estimaciones", Icons.Forecast);
+    public static readonly NavItem Reports = new("reportes", "Reportes", Icons.Reports);
     public static readonly NavItem Settings = new("configuracion", "Configuración", Icons.Settings, Icons.SettingsActive);
 
     /// <summary>The main list of the sidebar (Settings sits apart, at the bottom).</summary>
-    public static readonly IReadOnlyList<NavItem> Main = new[] { Home, Incomes, Expenses, Accounts, Cards, Debts, Budget, Goals, Forecast };
+    public static readonly IReadOnlyList<NavItem> Main = new[] { Home, Incomes, Expenses, Accounts, Cards, Debts, Budget, Goals, Forecast, Reports };
 
     /// <summary>What the "More" sheet of the bottom navigation lists.</summary>
-    public static readonly IReadOnlyList<NavItem> More = new[] { Incomes, Accounts, Cards, Debts, Goals, Forecast, Settings };
+    public static readonly IReadOnlyList<NavItem> More = new[] { Incomes, Accounts, Cards, Debts, Goals, Forecast, Reports, Settings };
 }

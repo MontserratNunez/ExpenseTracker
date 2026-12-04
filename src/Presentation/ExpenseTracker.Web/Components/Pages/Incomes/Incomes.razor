@@ -6,6 +6,7 @@
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject IncomeService IncomeService
+@inject ExpenseTracker.Web.Services.ClosedMonthGuard ClosedMonths
 @inject AccountService AccountService
 @inject AutoConfirmService AutoConfirm
 @inject CurrencyService CurrencyService
@@ -559,6 +560,10 @@ else
     {
         var isNew = editingIncomeId is null;
         var confirming = isNew && incomeInput.IncomeSourceId is not null;
+        var previous = isNew ? null : await IncomeService.GetByIdAsync(editingIncomeId!.Value);
+        if (!await ClosedMonths.ConfirmAsync(incomeInput.Date, previous?.Date ?? incomeInput.Date))
+            return;
+
         await SaveFormAsync(async () =>
         {
             if (isNew)
@@ -577,6 +582,9 @@ else
             : $"¿Eliminar el ingreso #{i.Id} \"{i.Description}\"? Volverá a quedar por confirmar.";
         pendingDelete = async () =>
         {
+            if (!await ClosedMonths.ConfirmAsync(i.Date))
+                return;
+
             await IncomeService.DeleteAsync(i.Id);
             message = "Ingreso eliminado.";
         };

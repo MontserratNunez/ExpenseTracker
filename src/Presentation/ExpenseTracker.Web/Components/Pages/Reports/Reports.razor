@@ -1,0 +1,301 @@
+@page "/reportes"
+@using ExpenseTracker.Core.Application.DTOs.Reports
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject ReportService ReportService
+@inject MonthCloseService Closes
+@inject CurrencyService CurrencyService
+@inject IDateProvider DateProvider
+@inject UiInterop Ui
+
+<PageTitle>Reportes · Expense Tracker</PageTitle>
+
+<PageHeader Title="Reportes" Subtitle="Dónde se usó tu dinero." />
+
+<ErrorAlert @bind-Message="error" />
+
+<div class="report-filters">
+    <label>
+        Año
+        <select class="field" @bind="year" @bind:after="LoadAsync">
+            @for (var y = DateProvider.Today.Year; y >= DateProvider.Today.Year - 5; y--)
+            {
+                <option value="@y">@y</option>
+            }
+        </select>
+    </label>
+    <label>
+        Mes
+        <select class="field" @bind="month" @bind:after="LoadAsync">
+            <option value="0">Todo el año</option>
+            @for (var m = 1; m <= 12; m++)
+            {
+                <option value="@m">@UiLabels.MonthName(m)</option>
+            }
+        </select>
+    </label>
+</div>
+
+<div class="report-tabs" role="group" aria-label="Reporte">
+    @foreach (var item in Tabs)
+    {
+        <AppButton Size="AppButton.ButtonSize.Sm"
+                   Variant="@(tab == item.Value ? AppButton.ButtonVariant.Primary : AppButton.ButtonVariant.Secondary)"
+                   aria-pressed="@(tab == item.Value ? "true" : "false")"
+                   OnClick="() => tab = item.Value">@item.Label</AppButton>
+    }
+</div>
+
+@if (loading)
+{
+    <Skeleton Lines="4" Height="2.5rem" />
+}
+else if (data is not null)
+{
+    <section class="report" aria-labelledby="report-title">
+        <div class="report__head">
+            <h2 id="report-title">@Tabs.First(t => t.Value == tab).Label</h2>
+            <AppButton Size="AppButton.ButtonSize.Sm" Variant="AppButton.ButtonVariant.Secondary" Icon="download"
+                       OnClick="ExportAsync" Disabled="@(Table.Rows.Count == 0)">Exportar CSV</AppButton>
+        </div>
+
+        @if (tab is Tab.Spending or Tab.Origin)
+        {
+            <p>
+                Usado en el periodo: <strong><MoneyText Amount="data.Used" Currency="baseCurrency" /></strong>
+                @if (tab == Tab.Spending)
+                {
+                    @(" ")<span class="text-muted">· periodo anterior <MoneyText Amount="data.PreviousUsed" Currency="baseCurrency" /></span>
+                }
+            </p>
+        }
+        @if (tab == Tab.DebtCost)
+        {
+            <p>
+                @(data.DebtCost.PercentOfIncome is { } percent
+                    ? $"El {percent:0.#}% de tus ingresos se fue en intereses y cargos."
+                    : "Sin ingresos en el periodo para calcular el porcentaje.")
+            </p>
+        }
+
+        @if (Table.Rows.Count == 0)
+        {
+            <p class="text-muted">No hay datos en este periodo.</p>
+        }
+        else
+        {
+            <div class="amort report__table" tabindex="0" role="region" aria-label="Tabla del reporte">
+                <table class="amort__table">
+                    <thead>
+                        <tr>
+                            @for (var i = 0; i < Table.Headers.Count; i++)
+                            {
+                                <th scope="col" class="@(i == 0 ? null : "num")">@Table.Headers[i]</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in Table.Rows)
+                        {
+                            <tr>
+                                @for (var i = 0; i < row.Length; i++)
+                                {
+                                    <td class="@(i == 0 ? null : "num")">@Display(row[i])</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <section class="report" aria-labelledby="closes-title">
+        <h2 id="closes-title">Meses cerrados</h2>
+        @if (proposal is not null)
+        {
+            <InlineAlert Tone="InlineAlert.AlertTone.Info" Class="mb-4">
+                @UiLabels.MonthName(proposal.Month) @proposal.Year está sin cerrar.
+                @if (proposal.PendingCount > 0)
+                {
+                    <text>Antes, confirma u omite lo pendiente (@proposal.PendingCount por confirmar).</text>
+                }
+                <AppButton Size="AppButton.ButtonSize.Sm" OnClick="CloseMonthAsync" Disabled="@(proposal.PendingCount > 0)">Cerrar mes</AppButton>
+            </InlineAlert>
+        }
+        @if (closes.Count == 0)
+        {
+            <p class="text-muted">Todavía no has cerrado ningún mes.</p>
+        }
+        else
+        {
+            <div class="amort report__table" tabindex="0" role="region" aria-label="Meses cerrados">
+                <table class="amort__table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Mes</th>
+                            <th scope="col" class="num">Ingresos</th>
+                            <th scope="col" class="num">Usado</th>
+                            <th scope="col" class="num">Ahorrado</th>
+                            <th scope="col" class="num">Meta</th>
+                            <th scope="col" class="num">Patrimonio</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var close in closes)
+                        {
+                            <tr>
+                                <td>
+                                    @UiLabels.ShortMonthName(close.Month) @close.Year
+                                    @if (close.IsReopened)
+                                    {
+                                        <Badge Tone="Badge.BadgeTone.Amber">Reabierto</Badge>
+                                    }
+                                </td>
+                                <td class="num"><MoneyText Amount="close.Income" Currency="baseCurrency" /></td>
+                                <td class="num"><MoneyText Amount="close.Used" Currency="baseCurrency" /></td>
+                                <td class="num"><MoneyText Amount="close.Saved" Currency="baseCurrency" /></td>
+                                <td class="num"><MoneyText Amount="close.SavingsTarget" Currency="baseCurrency" /></td>
+                                <td class="num"><MoneyText Amount="close.NetWorth" Currency="baseCurrency" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private enum Tab { Spending = 1, Origin = 2, DebtCost = 3, Savings = 4, NetWorth = 5, Exchange = 6 }
+
+    private sealed class ReportTable
+    {
+        public ReportTable(List<string> headers, List<object?[]> rows)
+        {
+            Headers = headers;
+            Rows = rows;
+        }
+
+        public List<string> Headers { get; }
+        public List<object?[]> Rows { get; }
+    }
+
+    private static readonly List<(Tab Value, string Label)> Tabs = new()
+    {
+        (Tab.Spending, "¿En qué se fue el dinero?"),
+        (Tab.Origin, "¿Con qué pagué?"),
+        (Tab.DebtCost, "Costo de deudas"),
+        (Tab.Savings, "Tasa de ahorro"),
+        (Tab.NetWorth, "Patrimonio"),
+        (Tab.Exchange, "Diferencias cambiarias")
+    };
+
+    private bool loading = true;
+    private string? error;
+    private int year;
+    private int month;
+    private Tab tab = Tab.Spending;
+    private Currency baseCurrency = Currency.DOP;
+    private ReportsDto? data;
+    private CloseProposalDto? proposal;
+    private List<MonthCloseDto> closes = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        year = DateProvider.Today.Year;
+        month = DateProvider.Today.Month;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        error = null;
+        try
+        {
+            baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
+            data = await ReportService.GetAsync(year, month == 0 ? null : month);
+            closes = await Closes.ListAsync();
+            proposal = await Closes.GetProposalAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+
+        loading = false;
+    }
+
+    private async Task CloseMonthAsync()
+    {
+        error = null;
+        try
+        {
+            await Closes.CloseAsync(proposal!.Year, proposal.Month);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private string Display(object? value) => value switch
+    {
+        decimal amount => MoneyFormatter.Format(amount, baseCurrency),
+        DateOnly date => date.ToString("d"),
+        _ => value?.ToString() ?? "—"
+    };
+
+    // The screen and the CSV show the same table. Percentages and rates are texts so they are not shown as money.
+    private ReportTable Table
+    {
+        get
+        {
+            var d = data!;
+            return tab switch
+            {
+                Tab.Spending => new(new() { "Categoría", "Monto", "% del total", "Periodo anterior", "Variación" },
+                    d.Categories.Select(r => new object?[] { r.Name, r.Amount, $"{r.PercentOfTotal:0.#}%", r.Previous, r.Change })
+                        .Concat(d.FinancialCosts.Select(r => new object?[] { $"Costo financiero: {r.Name}", r.Amount, $"{r.PercentOfTotal:0.#}%", r.Previous, r.Change }))
+                        .ToList()),
+                Tab.Origin => new(new() { "Origen", "Monto", "% del total" },
+                    d.Origins.Select(r => new object?[] { r.Name, r.Amount, $"{r.PercentOfTotal:0.#}%" }).ToList()),
+                Tab.DebtCost => new(new() { "Concepto", "Monto" }, d.DebtCost.TotalCost == 0 && d.DebtCost.LoanPrincipal == 0
+                    ? new()
+                    : new()
+                    {
+                        new object?[] { "Intereses de préstamos", d.DebtCost.LoanInterest },
+                        new object?[] { "Otros cargos de préstamos", d.DebtCost.LoanCharges },
+                        new object?[] { "Intereses y cargos de tarjetas", d.DebtCost.CardCosts },
+                        new object?[] { "Capital amortizado", d.DebtCost.LoanPrincipal }
+                    }),
+                Tab.Savings => new(new() { "Mes", "Ingresos", "Usado", "Ahorrado", "Tasa", "Meta del plan", "Resultado" },
+                    d.Savings.Select(r => new object?[]
+                    {
+                        $"{UiLabels.ShortMonthName(r.Month)} {r.Year}", r.Income, r.Used, r.Saved,
+                        r.RatePercent is { } rate ? $"{rate:0.#}%" : null, r.Target,
+                        r.Met switch { true => "Cumplido", false => "No cumplido", null => null }
+                    }).ToList()),
+                Tab.NetWorth => new(new() { "Mes", "Cuentas", "Tarjetas", "Préstamos", "Patrimonio" },
+                    d.NetWorth.Select(r => new object?[] { $"{UiLabels.ShortMonthName(r.Month)} {r.Year}", r.Accounts, r.Cards, r.Loans, r.Total }).ToList()),
+                _ => new(new() { "Pago", "Tarjeta", "Abonado", "Tasa de compra", "Tasa de pago", "Diferencia" },
+                    d.ExchangeDifferences.Select(r => new object?[]
+                    {
+                        r.Date, r.CardName, MoneyFormatter.Format(r.Amount, r.Currency),
+                        r.PurchaseRate.ToString("0.####"), r.PaymentRate.ToString("0.####"), r.Difference
+                    }).ToList())
+            };
+        }
+    }
+
+    private async Task ExportAsync()
+    {
+        var table = Table;
+        var period = month == 0 ? $"{year}" : $"{year}-{month:00}";
+        await Ui.DownloadAsync($"reporte-{tab.ToString().ToLowerInvariant()}-{period}.csv", CsvBuilder.Build(table.Headers, table.Rows));
+    }
+}

@@ -1,0 +1,143 @@
+@page "/cuentas/{id:int}/conciliar"
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.Reports
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Web.Services
+@inject AccountService AccountService
+@inject ReconciliationService Reconciliation
+@inject IDateProvider DateProvider
+@inject ClosedMonthGuard ClosedMonths
+
+<PageTitle>Conciliar cuenta · Expense Tracker</PageTitle>
+
+<p class="debt-back"><a href="/cuentas/@Id"><AppIcon Name="@Icons.Previous" Size="14" /> Volver a la cuenta</a></p>
+<PageHeader Title="@($"Conciliar {account?.Name}")" Subtitle="Compara el saldo calculado con el de tu estado de cuenta." />
+
+<ErrorAlert @bind-Message="error" />
+<SuccessToast Message="@message" />
+
+@if (account is not null && data is not null)
+{
+    <div class="report-filters">
+        <label>
+            Fecha del estado
+            <input type="date" class="field" max="@DateProvider.Today.ToString("yyyy-MM-dd")" @bind="date" @bind:after="LoadAsync" />
+        </label>
+        <label>
+            Saldo del estado (@account.Currency)
+            <input class="field" inputmode="decimal" @bind="statementText" @bind:event="oninput" />
+        </label>
+    </div>
+
+    <p>Saldo calculado a esa fecha: <strong><MoneyText Amount="data.Calculated" Currency="account.Currency" /></strong></p>
+    @if (Difference is { } difference)
+    {
+        <InlineAlert Tone="@(difference == 0 ? InlineAlert.AlertTone.Info : InlineAlert.AlertTone.Warning)" Class="mb-4">
+            @if (difference == 0)
+            {
+                <text>El saldo coincide.</text>
+            }
+            else
+            {
+                <text>Diferencia: <MoneyText Amount="difference" Currency="account.Currency" />. Revisa los movimientos antes de ajustar.</text>
+                <AppButton Size="AppButton.ButtonSize.Sm" OnClick="AdjustAsync">Crear ajuste por la diferencia</AppButton>
+            }
+        </InlineAlert>
+    }
+
+    <h2>Movimientos por revisar</h2>
+    @if (data.Movements.Count == 0)
+    {
+        <p class="text-muted">No hay movimientos por revisar hasta esa fecha.</p>
+    }
+    else
+    {
+        <div class="amort report__table" tabindex="0" role="region" aria-label="Movimientos">
+            <table class="amort__table">
+                <thead>
+                    <tr>
+                        <th scope="col">Conciliado</th>
+                        <th scope="col">Fecha</th>
+                        <th scope="col">Movimiento</th>
+                        <th scope="col" class="num">Monto</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var m in data.Movements)
+                    {
+                        <tr @key="(m.Kind, m.Id)">
+                            <td>
+                                <input type="checkbox" checked="@m.IsReconciled" aria-label="@($"Conciliado: {m.Description}")"
+                                       @onchange="e => MarkAsync(m, e.Value is true)" />
+                            </td>
+                            <td>@m.Date.ToString("d")</td>
+                            <td>@m.Description</td>
+                            <td class="num"><MoneyText Amount="m.Amount" Currency="account.Currency" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    private AccountDto? account;
+    private AccountReconciliationDto? data;
+    private DateOnly date;
+    private string statementText = string.Empty;
+    private string? error;
+    private string? message;
+
+    private decimal? Difference
+        => data is not null && !string.IsNullOrWhiteSpace(statementText) && MoneyParser.TryParse(statementText, out var real, out _)
+            ? real - data.Calculated
+            : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        date = DateProvider.Today;
+        await LoadAsync();
+    }
+
+    private Task LoadAsync() => RunAsync(async () =>
+    {
+        account = await AccountService.GetByIdAsync(Id) ?? throw new InvalidOperationException("La cuenta no existe.");
+        data = await Reconciliation.GetAccountAsync(Id, date);
+    });
+
+    private Task MarkAsync(ReconciliationMovementDto movement, bool value) => RunAsync(async () =>
+    {
+        await Reconciliation.SetReconciledAsync(movement.Kind, movement.Id, value);
+        movement.IsReconciled = value;
+    });
+
+    private Task AdjustAsync() => RunAsync(async () =>
+    {
+        if (!await ClosedMonths.ConfirmAsync(date))
+            return;
+
+        var amount = await Reconciliation.AdjustAsync(Id, data!.Calculated + Difference!.Value, date);
+        message = $"Ajuste registrado por {MoneyFormatter.Format(amount, account!.Currency)}.";
+        data = await Reconciliation.GetAccountAsync(Id, date);
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        error = null;
+        message = null;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

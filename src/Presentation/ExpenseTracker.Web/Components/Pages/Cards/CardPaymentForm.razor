@@ -6,6 +6,7 @@
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject CreditCardService CardService
+@inject ExpenseTracker.Web.Services.ClosedMonthGuard ClosedMonths
 @inject IDateProvider DateProvider
 
 @* "Pagar tarjeta": the payment is a transfer from an account. It lowers the debt and the account, and it is not an expense. *@
@@ -212,6 +213,9 @@
             error = parseError;
             return;
         }
+
+        if (!await ClosedMonths.ConfirmAsync(date))
+            return;
 
         try
         {

@@ -5,6 +5,7 @@
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject AccountService AccountService
+@inject ExpenseTracker.Web.Services.ClosedMonthGuard ClosedMonths
 @inject AccountMovementService Movements
 @inject CurrencyService CurrencyService
 
@@ -34,6 +35,7 @@ else
             <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Transfer" OnClick="() => Open(MovementForm.MovementMode.Transfer)"
                        Disabled="@(!account.IsActive || otherAccounts.Count == 0)">Transferir</AppButton>
             <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Adjust" OnClick="StartAdjust" Disabled="@(!account.IsActive)">Ajustar saldo</AppButton>
+            <a href="/cuentas/@account.Id/conciliar" class="home-section__link"><AppIcon Name="@Icons.Reconcile" Size="14" /> Conciliar</a>
         </Actions>
     </PageHeader>
     <div class="debt-badges">
@@ -228,6 +230,9 @@ else
 
         await RunAsync(async () =>
         {
+            if (!await ClosedMonths.ConfirmAsync(deleting.Date))
+                return;
+
             if (deleting.Kind == StatementKind.Adjustment)
                 await Movements.DeleteAdjustmentAsync(deleting.MovementId);
             else

@@ -24,4 +24,7 @@ public class Income : UserOwnedEntity
 
     /// <summary>The date the occurrence was expected, whatever date it arrived.</summary>
     public DateOnly? OccurrenceDate { get; set; }
+
+    /// <summary>Checked against the statement of the bank.</summary>
+    public bool IsReconciled { get; set; }
 }

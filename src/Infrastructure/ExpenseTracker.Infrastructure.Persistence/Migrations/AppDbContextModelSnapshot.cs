@@ -100,6 +100,9 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
 
+                    b.Property<bool>("IsReconciled")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -120,6 +123,48 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId", "Date");
 
                     b.ToTable("AccountAdjustments");
+                });
+
+            modelBuilder.Entity("ExpenseTracker.Core.Domain.Entities.AccountMonthBalance", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AccountId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Balance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreditCardBalanceId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Month")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Year", "Month");
+
+                    b.ToTable("AccountMonthBalances");
                 });
 
             modelBuilder.Entity("ExpenseTracker.Core.Domain.Entities.BudgetAllocation", b =>
@@ -406,6 +451,9 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                     b.Property<int>("FromAccountId")
                         .HasColumnType("int");
 
+                    b.Property<bool>("IsReconciled")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
@@ -523,6 +571,9 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("InterestPortion")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("IsReconciled")
+                        .HasColumnType("bit");
 
                     b.Property<string>("Kind")
                         .IsRequired()
@@ -644,6 +695,9 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                         .HasColumnType("decimal(18,6)");
 
                     b.Property<bool>("IsExtraordinary")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsReconciled")
                         .HasColumnType("bit");
 
                     b.Property<bool>("IsRefund")
@@ -827,6 +881,9 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                     b.Property<int?>("IncomeSourceId")
                         .HasColumnType("int");
 
+                    b.Property<bool>("IsReconciled")
+                        .HasColumnType("bit");
+
                     b.Property<DateOnly?>("OccurrenceDate")
                         .HasColumnType("date");
 
@@ -948,6 +1005,68 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("IncomeSourceRevisions");
+                });
+
+            modelBuilder.Entity("ExpenseTracker.Core.Domain.Entities.MonthClose", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("BudgetPlanId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ClosedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("Income")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("IsReopened")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("Month")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("NetWorth")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("Saved")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("SavingsTarget")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("Used")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<int>("Year")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Year", "Month")
+                        .IsUnique();
+
+                    b.ToTable("MonthCloses");
                 });
 
             modelBuilder.Entity("ExpenseTracker.Core.Domain.Entities.RecurringExpense", b =>
@@ -1090,6 +1209,12 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("FromAccountId")
                         .HasColumnType("int");
+
+                    b.Property<bool>("IsReconciled")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsReconciledTo")
+                        .HasColumnType("bit");
 
                     b.Property<int>("ToAccountId")
                         .HasColumnType("int");

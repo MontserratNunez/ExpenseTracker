@@ -38,6 +38,8 @@ public class AppDbContext : DbContext
     public DbSet<CreditCard> CreditCards => Set<CreditCard>();
     public DbSet<CreditCardBalance> CreditCardBalances => Set<CreditCardBalance>();
     public DbSet<CreditCardPayment> CreditCardPayments => Set<CreditCardPayment>();
+    public DbSet<MonthClose> MonthCloses => Set<MonthClose>();
+    public DbSet<AccountMonthBalance> AccountMonthBalances => Set<AccountMonthBalance>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

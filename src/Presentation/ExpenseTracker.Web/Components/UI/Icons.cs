@@ -16,6 +16,8 @@ public static class Icons
     public const string Budget = "pie-chart";
     public const string Goals = "bullseye";
     public const string Forecast = "graph-up-arrow";
+    public const string Reports = "bar-chart-line";
+    public const string Reconcile = "clipboard-check";
     public const string Settings = "gear";
     public const string User = "person-circle";
     public const string Logout = "box-arrow-right";

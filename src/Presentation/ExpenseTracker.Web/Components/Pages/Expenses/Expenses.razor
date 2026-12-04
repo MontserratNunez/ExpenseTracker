@@ -11,6 +11,7 @@
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject SavingsImpactService SavingsImpact
+@inject ExpenseTracker.Web.Services.ClosedMonthGuard ClosedMonths
 @inject ExpenseService ExpenseService
 @inject RecurringExpenseService RecurringService
 @inject AccountService AccountService
@@ -757,6 +758,10 @@ else
         try
         {
             var isNew = editingId is null;
+            var previous = isNew ? null : await ExpenseService.GetByIdAsync(editingId!.Value);
+            if (!await ClosedMonths.ConfirmAsync(input.Date, previous?.Date ?? input.Date))
+                return;
+
             var confirming = input.RecurringExpenseId is not null && isNew;
             if (isNew)
                 await ExpenseService.CreateAsync(input);
@@ -802,6 +807,9 @@ else
         await RunAsync(async () =>
         {
             var deleted = await ExpenseService.GetByIdAsync(id);
+            if (deleted is not null && !await ClosedMonths.ConfirmAsync(deleted.Date))
+                return;
+
             await ExpenseService.DeleteAsync(id);
 
             if (deleted is null)
@@ -817,6 +825,9 @@ else
     {
         try
         {
+            if (!await ClosedMonths.ConfirmAsync(deleted.Date))
+                return;
+
             await ExpenseService.RestoreAsync(deleted);
             Toasts.ShowSuccess("Gasto restaurado.");
         }

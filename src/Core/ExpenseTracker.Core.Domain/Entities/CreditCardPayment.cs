@@ -19,4 +19,7 @@ public class CreditCardPayment : UserOwnedEntity
 
     public DateOnly Date { get; set; }
     public string? Notes { get; set; }
+
+    /// <summary>Checked against the statement of the bank.</summary>
+    public bool IsReconciled { get; set; }
 }

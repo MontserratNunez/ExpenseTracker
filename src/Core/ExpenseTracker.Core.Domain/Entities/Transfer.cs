@@ -16,4 +16,10 @@ public class Transfer : UserOwnedEntity
 
     public DateOnly Date { get; set; }
     public string? Description { get; set; }
+
+    /// <summary>Checked against the statement of the source account.</summary>
+    public bool IsReconciled { get; set; }
+
+    /// <summary>Checked against the statement of the destination account.</summary>
+    public bool IsReconciledTo { get; set; }
 }

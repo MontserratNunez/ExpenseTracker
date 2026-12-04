@@ -211,3 +211,12 @@
 .flow-chart__swatch--in, .flow-chart__swatch--out { width: 12px; height: 12px; border-radius: 3px; }
 .flow-chart__swatch--in { background: var(--color-available); }
 .flow-chart__swatch--out { background: var(--color-spent); }
+
+
+/* Reports and reconciliation */
+.report-filters { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-bottom: var(--space-4); }
+.report-filters label { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); }
+.report-tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-4); }
+.report { margin-bottom: var(--space-8); min-width: 0; }
+.report__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.report__table { overflow-x: auto; }

@@ -63,6 +63,9 @@ public sealed class UiInterop : IAsyncDisposable
     public async Task<bool> ClaimCelebrationAsync(string key)
         => await (await Module).InvokeAsync<bool>("claimCelebration", key);
 
+    public async Task DownloadAsync(string fileName, string content)
+        => await (await Module).InvokeVoidAsync("downloadText", fileName, content);
+
     public async ValueTask DisposeAsync()
     {
         if (_module is null)

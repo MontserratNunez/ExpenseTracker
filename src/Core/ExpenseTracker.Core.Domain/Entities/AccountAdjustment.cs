@@ -15,4 +15,7 @@ public class AccountAdjustment : UserOwnedEntity
 
     public DateOnly Date { get; set; }
     public string Reason { get; set; } = string.Empty;
+
+    /// <summary>Checked against the statement of the bank.</summary>
+    public bool IsReconciled { get; set; }
 }

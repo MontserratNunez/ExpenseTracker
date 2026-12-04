@@ -5,6 +5,7 @@
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject AccountMovementService Movements
+@inject ExpenseTracker.Web.Services.ClosedMonthGuard ClosedMonths
 @inject IDateProvider DateProvider
 
 @* Deposit, withdraw or transfer. It always asks where the money comes from or goes to, so a cash withdrawal is
@@ -225,6 +226,9 @@
             error = parseError;
             return;
         }
+
+        if (!await ClosedMonths.ConfirmAsync(date))
+            return;
 
         try
         {

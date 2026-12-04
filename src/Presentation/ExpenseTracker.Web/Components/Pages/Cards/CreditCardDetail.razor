@@ -6,6 +6,7 @@
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject CreditCardService CardService
+@inject ExpenseTracker.Web.Services.ClosedMonthGuard ClosedMonths
 @inject AccountService AccountService
 @inject CategoryService CategoryService
 @inject CurrencyService CurrencyService
@@ -33,6 +34,7 @@ else
             <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Fee" OnClick="() => StartCharge(false)" Disabled="@(!card.IsActive || Balance is null)">Registrar cargo del banco</AppButton>
             <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.TrendDown" OnClick="() => StartCharge(true)" Disabled="@(!card.IsActive || Balance is null)">Devolución</AppButton>
             <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Edit" OnClick="StartEdit">Configuración</AppButton>
+            <a href="/tarjetas/@card.Id/conciliar" class="home-section__link"><AppIcon Name="@Icons.Reconcile" Size="14" /> Conciliar</a>
         </Actions>
     </PageHeader>
 
@@ -300,6 +302,9 @@ else
 
         await RunAsync(async () =>
         {
+            if (!await ClosedMonths.ConfirmAsync(deleting.Date))
+                return;
+
             await CardService.DeletePaymentAsync(deleting.MovementId);
             message = "Pago eliminado.";
             await LoadAsync();

@@ -7,6 +7,7 @@
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject DebtService DebtService
+@inject ExpenseTracker.Web.Services.ClosedMonthGuard ClosedMonths
 @inject AccountService AccountService
 @inject IDateProvider DateProvider
 @inject NavigationManager Navigation
@@ -360,13 +361,25 @@ else if (detail is not null)
         showSplit = true;
     }
 
-    private Task SaveSplitAsync() => SaveFormAsync(async () =>
+    private async Task SaveSplitAsync()
+    {
+        if (await ClosedMonths.ConfirmAsync(splitting!.Date))
+            await SaveSplitConfirmedAsync();
+    }
+
+    private Task SaveSplitConfirmedAsync() => SaveFormAsync(async () =>
     {
         await DebtService.UpdatePaymentSplitAsync(Id, splitting!.Id, splitInput);
         message = "División actualizada: el saldo se recalculó.";
     });
 
-    private Task SavePaymentAsync() => SaveFormAsync(async () =>
+    private async Task SavePaymentAsync()
+    {
+        if (await ClosedMonths.ConfirmAsync(paymentInput.Date))
+            await SavePaymentConfirmedAsync();
+    }
+
+    private Task SavePaymentConfirmedAsync() => SaveFormAsync(async () =>
     {
         var extra = paymentInput.Kind == DebtPaymentKind.ExtraPrincipal ? await DebtService.PreviewExtraPrincipalAsync(Id, paymentInput.Amount) : null;
         await DebtService.RegisterPaymentAsync(Id, paymentInput);
@@ -392,6 +405,9 @@ else if (detail is not null)
         var payment = pendingPayment;
         await RunAsync(async () =>
         {
+            if (!await ClosedMonths.ConfirmAsync(payment.Date))
+                return;
+
             await DebtService.DeletePaymentAsync(Id, payment.Id);
             message = "Pago eliminado.";
             await LoadAsync();

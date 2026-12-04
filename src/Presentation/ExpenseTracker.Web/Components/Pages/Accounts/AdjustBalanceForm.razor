@@ -3,6 +3,7 @@
 @using ExpenseTracker.Core.Application.Interfaces
 @using ExpenseTracker.Core.Application.Services
 @inject AccountMovementService Movements
+@inject ExpenseTracker.Web.Services.ClosedMonthGuard ClosedMonths
 @inject IDateProvider DateProvider
 
 @* "My bank says RD$ 12,430": the app calculates the difference and records it as an adjustment. *@
@@ -118,6 +119,9 @@
             error = parseError;
             return;
         }
+
+        if (!await ClosedMonths.ConfirmAsync(date))
+            return;
 
         try
         {

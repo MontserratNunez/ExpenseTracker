@@ -33,6 +33,10 @@ public static class DependencyInjection
         services.AddScoped<MoneyTodayService>();
         services.AddScoped<PendingConfirmationService>();
         services.AddScoped<DashboardService>();
+        services.AddScoped<NetWorthService>();
+        services.AddScoped<ReportService>();
+        services.AddScoped<MonthCloseService>();
+        services.AddScoped<ReconciliationService>();
 
         return services;
     }
