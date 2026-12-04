@@ -19,6 +19,19 @@ Aplicación para llevar el historial de ingresos, gastos y deudas, comparar el g
 | Estimaciones | Próximo mes, resto del año y próximo año. |
 | Configuración | Moneda base, tasas de cambio con historial (cada una rige desde su fecha) y categorías. |
 
+## Cómo registrar
+
+| Caso | Qué hacer |
+|---|---|
+| Saqué dinero del cajero | **Cuentas y ahorros** → la cuenta del banco → *Retirar* hacia efectivo. No es un gasto. |
+| Pagué la tarjeta | **Tarjetas** → la tarjeta → *Pagar*, eligiendo la cuenta de donde salió. No es un gasto: la compra ya contó. |
+| Compré con tarjeta | **Gastos** → *Nuevo gasto*, pagado con esa tarjeta. |
+| El banco cobró intereses o un cargo | **Tarjetas** → la tarjeta → registrar el cargo (categoría "Costos financieros"). |
+| Me pagaron el sueldo | **Ingresos** → confirma el ingreso esperado e indica la cuenta. |
+| Guardé dinero en ahorros | **Cuentas y ahorros** → *Transferir* (o *Depositar* desde la cuenta de ahorro). No es un gasto. |
+| Pagué la cuota del préstamo | **Deudas** → el préstamo → registrar el pago desde una cuenta. |
+| El saldo no coincide con el banco | *Conciliar* en la cuenta, revisa los movimientos y, si hace falta, crea el ajuste. |
+
 ## Requisitos
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
@@ -76,6 +89,27 @@ dotnet ef migrations add NombreMigracion -p src/Infrastructure/ExpenseTracker.In
 `dotnet ef` está en `dotnet-tools.json`: ejecuta `dotnet tool restore` una vez.
 
 Fuera de desarrollo las migraciones se aplican al iniciar solo si `ApplyMigrationsOnStartup` es `true`.
+
+## Actualizar desde una versión anterior
+
+**Antes de actualizar, respalda la base de datos.** La migración convierte los datos al modelo nuevo y borra las tablas y filas antiguas.
+
+```sql
+-- LocalDB o SQL Server (SSMS o sqlcmd). La ruta es del servidor.
+BACKUP DATABASE ExpenseTracker TO DISK = 'C:\respaldos\ExpenseTracker.bak' WITH INIT;
+```
+
+```bash
+# Con Docker (usa la contraseña de .env)
+docker compose exec db sh -c '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -Q "BACKUP DATABASE ExpenseTracker TO DISK = N'\''/var/opt/mssql/ExpenseTracker.bak'\'' WITH INIT"'
+```
+
+Después de migrar:
+
+- Los gastos de la categoría "Ahorro" pasan a ser transferencias de "Cuenta principal (migrada)" a "Ahorros (migrado)", y dejan de contar como gasto.
+- Las cuentas migradas empiezan en cero: la app pide **ajustar su saldo real**.
+- Las deudas de tarjeta pasan a **Tarjetas**, con corte y pago el día 1 y la marca "Revisar" (edítalas para corregir los días). Sus pagos pasan a ser pagos de tarjeta y dejan de contar como gasto.
+- Una base que ya había aplicado la migración de la fase 20 conserva esas deudas como préstamos: no se pueden distinguir.
 
 ## Docker
 

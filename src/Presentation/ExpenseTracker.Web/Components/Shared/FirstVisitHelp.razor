@@ -1,0 +1,29 @@
+@using ExpenseTracker.Web.Services
+@inject UiInterop Ui
+
+@* A short explanation shown only the first time a screen is visited in this browser. *@
+@if (visible)
+{
+    <InlineAlert Tone="InlineAlert.AlertTone.Info" Class="mb-4 first-visit-help" OnDismiss="() => visible = false">
+        @ChildContent
+    </InlineAlert>
+}
+
+@code {
+    private bool visible;
+
+    [Parameter, EditorRequired]
+    public string Key { get; set; } = string.Empty;
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && await Ui.ClaimCelebrationAsync($"help-{Key}"))
+        {
+            visible = true;
+            StateHasChanged();
+        }
+    }
+}

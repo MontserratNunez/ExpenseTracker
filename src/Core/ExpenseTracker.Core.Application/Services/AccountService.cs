@@ -59,6 +59,14 @@ public class AccountService
         public IEnumerable<DebtPayment> DebtPayments => Debts.SelectMany(d => d.Payments);
     }
 
+    /// <summary>The user confirmed the real balance of a migrated account.</summary>
+    public async Task MarkBalanceReviewedAsync(int id)
+    {
+        var account = await _accounts.GetByIdAsync(id) ?? throw new InvalidOperationException("La cuenta no existe.");
+        account.NeedsBalanceReview = false;
+        await _accounts.UpdateAsync(account);
+    }
+
     // ---------- Queries ----------
 
     /// <summary>Active accounts first, then by type and name, each with its balance today.</summary>
@@ -328,6 +336,7 @@ public class AccountService
                 IsActive = a.IsActive,
                 Balance = balances[a.Id],
                 BalanceInBase = TryToBase(converter, balances[a.Id], a.Currency, today),
+                NeedsBalanceReview = a.NeedsBalanceReview,
                 HasMovements = used.Contains(a.Id)
             })
             .ToList();

@@ -1,3 +1,4 @@
+using ExpenseTracker.Core.Application.DTOs.Accounts;
 using ExpenseTracker.Core.Application.DTOs.CreditCards;
 using ExpenseTracker.Core.Application.DTOs.Expenses;
 using ExpenseTracker.Core.Application.DTOs.Reports;
@@ -36,6 +37,7 @@ public class ReportsTests
     private readonly ReportService _reports;
     private readonly MonthCloseService _closing;
     private readonly ReconciliationService _reconciliation;
+    private readonly AccountMovementService _movements;
 
     public ReportsTests()
     {
@@ -58,9 +60,9 @@ public class ReportsTests
         _reports = new ReportService(_ledger, income, budget, netWorth, _categories, _accounts, _cards, _cardBalances,
             _cardPayments, _expenses, _debts, currency, _dates);
         _closing = new MonthCloseService(_closes, _snapshots, _ledger, income, budget, _plans, netWorth, _balances, _cardService, _dates);
-        var movements = new AccountMovementService(_accounts, _transfers, _adjustments, _balances, _dates);
+        _movements = new AccountMovementService(_accounts, _transfers, _adjustments, _balances, _dates);
         _reconciliation = new ReconciliationService(_incomes, _expenses, _transfers, _adjustments, _cardPayments,
-            new FakeRepository<DebtPayment>(), _debts, _balances, _cardService, movements);
+            new FakeRepository<DebtPayment>(), _debts, _balances, _cardService, _movements);
     }
 
     private async Task<int> SpendAsync(decimal amount, DateOnly date, int category = Food)
@@ -98,6 +100,62 @@ public class ReportsTests
         Assert.Equal(50m, Assert.Single(report.FinancialCosts).Amount);
         Assert.Equal(700m, report.Categories.Single(c => c.Name == "Comida").Change);
         Assert.Contains(report.Origins, o => o.Name == "Tarjeta Visa (DOP)" && o.Amount == 550m);
+    }
+
+    // ---------- Phase 25: figures that must always agree ----------
+
+    private async Task<int> VisaAsync()
+        => (await _cardService.CreateAsync(new CreditCardInput
+        {
+            Name = "Visa", StatementDay = 15, DueDay = 5,
+            Balances = new List<CreditCardBalanceInput> { new() { Currency = Currency.DOP, CreditLimit = 50_000m, OpeningBalance = 2_000m, OpeningDate = new DateOnly(2026, 1, 1) } }
+        })).Balances[0].Id;
+
+    [Fact]
+    public async Task NetWorth_IsAccounts_MinusCards_MinusLoans()
+    {
+        await VisaAsync();
+        await SpendAsync(500m, new DateOnly(2026, 11, 3));
+
+        var row = (await _reports.GetAsync(2026, 11)).NetWorth.Single(r => r.Month == 11);
+
+        Assert.Equal(-500m, row.Accounts);
+        Assert.Equal(2_000m, row.Cards);
+        Assert.Equal(row.Accounts - row.Cards - row.Loans, row.Total);
+    }
+
+    [Fact]
+    public async Task PayingACard_ChangesNeitherNetWorth_NorTheSpendingOfTheMonth()
+    {
+        var card = await VisaAsync();
+        await SpendAsync(500m, new DateOnly(2026, 11, 3));
+        var before = (await _reports.GetAsync(2026, 11)).NetWorth.Single(r => r.Month == 11).Total;
+        var used = await UsedAsync(2026, 11);
+
+        await _cardService.PayAsync(new CreditCardPaymentInput
+        {
+            CreditCardBalanceId = card, FromAccountId = FakeAccounts.CashId, AmountDebited = 1_500m, Date = new DateOnly(2026, 11, 10)
+        });
+
+        Assert.Equal(before, (await _reports.GetAsync(2026, 11)).NetWorth.Single(r => r.Month == 11).Total);
+        Assert.Equal(used, await UsedAsync(2026, 11));
+    }
+
+    [Fact]
+    public async Task ATransfer_DoesNotChangeTheTotalOfTheAccounts()
+    {
+        var savings = new Account { Name = "Ahorros", Currency = Currency.DOP, OpeningDate = new DateOnly(2026, 1, 1) };
+        await _accounts.AddAsync(savings);
+        await SpendAsync(500m, new DateOnly(2026, 11, 3));
+        var before = (await _balances.GetBalancesAsync()).Values.Sum();
+
+        await _movements.TransferAsync(new TransferInput
+        {
+            FromAccountId = FakeAccounts.CashId, ToAccountId = savings.Id, AmountFrom = 300m, Date = new DateOnly(2026, 11, 5)
+        });
+
+        Assert.Equal(before, (await _balances.GetBalancesAsync()).Values.Sum());
+        Assert.Equal(500m, await UsedAsync(2026, 11));
     }
 
     [Fact]

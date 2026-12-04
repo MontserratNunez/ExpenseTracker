@@ -34,6 +34,9 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                 defaultValue: 0m);
 
             // Debts are loans and mortgages now: a car loan or any other kind is a loan (credit cards will become cards).
+            migrationBuilder.Sql(@"
+                CREATE TABLE LegacyCardDebts (DebtId int NOT NULL PRIMARY KEY);
+                EXEC('INSERT INTO LegacyCardDebts (DebtId) SELECT Id FROM Debts WHERE DebtType = ''CreditCard''');");
             migrationBuilder.Sql("UPDATE Debts SET DebtType = 'Loan' WHERE DebtType NOT IN ('Loan', 'Mortgage')");
 
             migrationBuilder.CreateIndex(

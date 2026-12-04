@@ -74,6 +74,7 @@ public class CreditCardDto
     public string? Issuer { get; set; }
     public int StatementDay { get; set; }
     public int DueDay { get; set; }
+    public bool NeedsReview { get; set; }
     public bool IsActive { get; set; }
     public List<CreditCardBalanceDto> Balances { get; set; } = new();
     public bool HasMovements => Balances.Any(b => b.HasMovements);

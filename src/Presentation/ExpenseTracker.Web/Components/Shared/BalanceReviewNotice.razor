@@ -1,0 +1,22 @@
+@using ExpenseTracker.Core.Application.Services
+@inject IServiceProvider Services
+
+@* After the data migration, the new accounts start at zero until their real balance is confirmed. *@
+@if (pending)
+{
+    <InlineAlert Tone="InlineAlert.AlertTone.Warning" Class="mb-4">
+        Ajusta el saldo real de tus cuentas: las creadas al migrar tus datos empezaron en cero.
+        <a href="/cuentas/revisar-saldos">Ajustar ahora</a>
+    </InlineAlert>
+}
+
+@code {
+    private bool pending;
+
+    // Optional so the pages can be rendered on their own (component tests).
+    protected override async Task OnInitializedAsync()
+    {
+        if (Services.GetService(typeof(AccountService)) is AccountService accounts)
+            pending = (await accounts.ListAsync()).Any(a => a.IsActive && a.NeedsBalanceReview);
+    }
+}

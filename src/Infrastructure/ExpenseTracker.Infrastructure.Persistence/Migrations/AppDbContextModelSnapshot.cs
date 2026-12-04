@@ -51,6 +51,9 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<bool>("NeedsBalanceReview")
+                        .HasColumnType("bit");
+
                     b.Property<decimal>("OpeningBalance")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -345,6 +348,9 @@ namespace ExpenseTracker.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("NeedsReview")
+                        .HasColumnType("bit");
 
                     b.Property<int>("StatementDay")
                         .HasColumnType("int");

@@ -16,4 +16,7 @@ public class Account : UserOwnedEntity
     public decimal OpeningBalance { get; set; }
     public DateOnly OpeningDate { get; set; }
     public bool IsActive { get; set; } = true;
+
+    /// <summary>Created by the data migration with a balance of zero: its real balance has not been confirmed yet.</summary>
+    public bool NeedsBalanceReview { get; set; }
 }

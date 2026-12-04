@@ -221,6 +221,7 @@ public class CreditCardService
         card.StatementDay = input.StatementDay;
         card.DueDay = input.DueDay;
         card.IsActive = input.IsActive;
+        card.NeedsReview = false;
         await _cards.UpdateAsync(card);
 
         return (await GetByIdAsync(id))!;
@@ -456,6 +457,7 @@ public class CreditCardService
                 Issuer = c.Issuer,
                 StatementDay = c.StatementDay,
                 DueDay = c.DueDay,
+                NeedsReview = c.NeedsReview,
                 IsActive = c.IsActive,
                 Balances = data.Balances.Where(b => b.CreditCardId == c.Id)
                     .OrderBy(b => b.Currency)

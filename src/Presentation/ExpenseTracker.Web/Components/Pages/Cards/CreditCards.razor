@@ -16,6 +16,10 @@
     </Actions>
 </PageHeader>
 
+<FirstVisitHelp Key="tarjetas">
+    Una compra con tarjeta es un gasto del día en que compras. Pagar la tarjeta es una transferencia desde una cuenta: no se cuenta otra vez.
+</FirstVisitHelp>
+
 <ErrorAlert @bind-Message="error" />
 <SuccessToast Message="@message" />
 
@@ -53,6 +57,10 @@ else
                             <p class="text-muted">@c.Issuer</p>
                         }
                     </div>
+                    @if (c.NeedsReview)
+                    {
+                        <Badge Tone="Badge.BadgeTone.Amber">Revisar</Badge>
+                    }
                     @if (!c.IsActive)
                     {
                         <Badge Tone="Badge.BadgeTone.Gray">Inactiva</Badge>

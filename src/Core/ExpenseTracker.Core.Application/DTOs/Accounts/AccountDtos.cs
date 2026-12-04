@@ -22,6 +22,8 @@ public class AccountDto
 
     /// <summary>Has transfers or adjustments: it can be deactivated but not deleted.</summary>
     public bool HasMovements { get; set; }
+
+    public bool NeedsBalanceReview { get; set; }
 }
 
 public class AccountInput

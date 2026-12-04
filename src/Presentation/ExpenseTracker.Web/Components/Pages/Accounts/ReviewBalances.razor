@@ -1,0 +1,79 @@
+@page "/cuentas/revisar-saldos"
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@inject AccountService AccountService
+@inject AccountMovementService Movements
+@inject IDateProvider DateProvider
+
+<PageTitle>Ajustar saldos · Expense Tracker</PageTitle>
+
+<PageHeader Title="Ajusta el saldo real de tus cuentas"
+            Subtitle="Escribe lo que tienes hoy en cada una. La diferencia se guarda como un ajuste; tu historial no cambia." />
+
+<ErrorAlert @bind-Message="error" />
+
+@if (loading)
+{
+    <Skeleton Lines="3" Height="3rem" />
+}
+else if (accounts.Count == 0)
+{
+    <p>No quedan cuentas por ajustar. <a href="/cuentas">Ver cuentas</a></p>
+}
+else
+{
+    @foreach (var account in accounts)
+    {
+        var a = account;
+        <form class="card-app review-balance" @onsubmit="() => SaveAsync(a)" @onsubmit:preventDefault>
+            <h2>@a.Name</h2>
+            <p class="text-muted">Saldo calculado: <MoneyText Amount="a.Balance" Currency="a.Currency" /></p>
+            <label for="real-@a.Id">Saldo real de @a.Name (@a.Currency)</label>
+            <input id="real-@a.Id" class="field" type="number" step="0.01" required @bind="real[a.Id]" />
+            <AppButton Type="submit">Guardar saldo</AppButton>
+        </form>
+    }
+}
+
+@code {
+    private bool loading = true;
+    private string? error;
+    private List<AccountDto> accounts = new();
+    private readonly Dictionary<int, decimal?> real = new();
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        accounts = (await AccountService.ListAsync()).Where(a => a.IsActive && a.NeedsBalanceReview).ToList();
+        foreach (var account in accounts)
+            real.TryAdd(account.Id, null);
+
+        loading = false;
+    }
+
+    private async Task SaveAsync(AccountDto account)
+    {
+        error = null;
+        if (real[account.Id] is not { } balance)
+        {
+            error = $"Escribe el saldo real de {account.Name}.";
+            return;
+        }
+
+        try
+        {
+            // A balance that already matches needs no adjustment, only to be confirmed.
+            if (await Movements.GetAdjustmentNeededAsync(account.Id, balance, DateProvider.Today) != 0)
+                await Movements.AdjustToBalanceAsync(account.Id, balance, DateProvider.Today, "Saldo real después de migrar");
+
+            await AccountService.MarkBalanceReviewedAsync(account.Id);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

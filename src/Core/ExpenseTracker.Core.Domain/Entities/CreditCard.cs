@@ -21,5 +21,8 @@ public class CreditCard : UserOwnedEntity
 
     public bool IsActive { get; set; } = true;
 
+    /// <summary>Converted from a debt: the statement and due days are placeholders until the user edits the card.</summary>
+    public bool NeedsReview { get; set; }
+
     public List<CreditCardBalance> Balances { get; set; } = new();
 }
