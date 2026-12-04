@@ -69,10 +69,11 @@ public class DashboardServiceTests
         _budget = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
         var balances = new AccountBalanceService(_accounts, new FakeRepository<Transfer>(), new FakeRepository<AccountAdjustment>(), _incomes, _expenses, _cardPayments, _debts, _dates);
         _goalService = new GoalService(_goals, new FakeRepository<GoalAccount>(), _accounts, _incomes, _expenses, _debts, ledger, _income, balances, _budget, _currency, _dates);
-        var forecast = new ForecastService(_expenses, _recurring, _debts, _categories, _currency, _budget, _income, _dates);
         var accountService = new AccountService(_accounts, new FakeRepository<Transfer>(), new FakeRepository<AccountAdjustment>(), _incomes, _expenses,
             _cardPayments, _cardBalances, _cards, _debts, _currency, _dates);
         _cardService = new CreditCardService(_cards, _cardBalances, _cardPayments, _expenses, _accounts, _categories, _currency, _dates);
+        var projection = new CardProjectionService(_cardService, _cardPayments, _currency, _dates);
+        var forecast = new ForecastService(_expenses, _recurring, _debts, _categories, _currency, _budget, _income, projection, ledger, _dates);
         var money = new MoneyTodayService(accountService, balances, _cardService, _debts, _currency, _dates);
         var recurringService = new RecurringExpenseService(_recurring, _expenses, _skipped, _categories, _accounts, _currency, _dates);
         _pending = new PendingConfirmationService(ledger, _income, _expenseService, recurringService, _accounts, _currency, _dates);

@@ -1,0 +1,112 @@
+@using ExpenseTracker.Core.Application.DTOs.Forecast
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject IDateProvider DateProvider
+
+@if (Data.FirstNegative is { } negative)
+{
+    <InlineAlert Tone="InlineAlert.AlertTone.Danger" Class="mb-4">
+        En @UiLabels.MonthName(negative.Month).ToLower() @negative.Year tus cuentas podrían quedar en
+        <MoneyText Amount="negative.Closing" Currency="BaseCurrency" />.
+    </InlineAlert>
+}
+
+<p class="forecast-start">
+    Hoy tienes <strong><MoneyText Amount="Data.StartBalance" Currency="BaseCurrency" /></strong> en cuentas del día a día y efectivo.
+</p>
+
+<div class="forecast-periods" role="group" aria-label="Periodo">
+    @foreach (var option in Periods)
+    {
+        <AppButton Size="AppButton.ButtonSize.Sm"
+                   Variant="@(period == option.Value ? AppButton.ButtonVariant.Primary : AppButton.ButtonVariant.Secondary)"
+                   aria-pressed="@(period == option.Value ? "true" : "false")"
+                   OnClick="() => period = option.Value">@option.Label</AppButton>
+    }
+</div>
+
+@if (Months.Count == 0)
+{
+    <p class="text-muted">No queda tiempo en este periodo.</p>
+}
+else
+{
+    <CashFlowChart Months="Months" Currency="BaseCurrency" />
+
+    <div class="amort forecast-flow" tabindex="0" role="region" aria-label="Flujo de caja mes a mes">
+        <table class="amort__table">
+            <thead>
+                <tr>
+                    <th scope="col">Mes</th>
+                    <th scope="col" class="num">Saldo inicial</th>
+                    <th scope="col" class="num">Ingresos</th>
+                    <th scope="col" class="num">Gastos</th>
+                    <th scope="col" class="num">Préstamos</th>
+                    <th scope="col" class="num">Tarjetas</th>
+                    <th scope="col" class="num">Saldo final</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var m in Months)
+                {
+                    <tr>
+                        <td>@UiLabels.ShortMonthName(m.Month) @m.Year</td>
+                        <td class="num"><MoneyText Amount="m.Opening" Currency="BaseCurrency" /></td>
+                        <td class="num"><MoneyText Amount="m.Income" Currency="BaseCurrency" /></td>
+                        <td class="num"><MoneyText Amount="m.Expenses" Currency="BaseCurrency" /></td>
+                        <td class="num"><MoneyText Amount="m.Loans" Currency="BaseCurrency" /></td>
+                        <td class="num"><MoneyText Amount="m.CardPayments" Currency="BaseCurrency" /></td>
+                        <td class="num @(m.Closing < 0 ? "forecast-card__balance--negative" : "")">
+                            @if (m.Closing < 0)
+                            {
+                                <AppIcon Name="exclamation-circle" Size="14" Label="Saldo negativo" />
+                            }
+                            <MoneyText Amount="m.Closing" Currency="BaseCurrency" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<p class="forecast-note">
+    El mes en curso solo cuenta lo que queda por delante. Las compras con tarjeta salen de tus cuentas cuando se paga
+    su corte.
+</p>
+
+@code {
+    private enum Period { NextMonth = 1, RestOfYear = 2, NextYear = 3 }
+
+    [Parameter, EditorRequired]
+    public CashFlowDto Data { get; set; } = new();
+
+    [Parameter]
+    public Currency BaseCurrency { get; set; } = Currency.DOP;
+
+    private Period period = Period.NextYear;
+
+    private List<(Period Value, string Label)> Periods => new()
+    {
+        (Period.NextMonth, "Próximo mes"),
+        (Period.RestOfYear, $"Resto de {DateProvider.Today.Year}"),
+        (Period.NextYear, (DateProvider.Today.Year + 1).ToString())
+    };
+
+    private List<CashFlowMonthDto> Months
+    {
+        get
+        {
+            var today = DateProvider.Today;
+            var next = today.AddMonths(1);
+            return Data.Months.Where(m => period switch
+            {
+                Period.NextMonth => m.Year == next.Year && m.Month == next.Month,
+                Period.RestOfYear => m.Year == today.Year,
+                _ => m.Year == today.Year + 1
+            }).ToList();
+        }
+    }
+}

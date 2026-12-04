@@ -93,7 +93,8 @@ public class PlanValidityTests
 
         // The timeline goes back to the plan that remains, which now ends in December.
         await timeline.First.ClickAsync();
-        await Expect(badge).ToContainTextAsync($"a {ShortMonth(january.AddMonths(-1))}");
+        // In December that is the only month of the plan.
+        await Expect(badge).ToContainTextAsync(now.Month == 12 ? $"solo {ShortMonth(now)}" : $"a {ShortMonth(january.AddMonths(-1))}");
 
         // The running plan is finished, not deleted.
         await Expect(Button(page, "Eliminar")).ToHaveCountAsync(0);

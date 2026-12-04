@@ -57,7 +57,9 @@ public class ForecastServiceTests
         _expenseService = new ExpenseService(_expenses, _categories, _accounts, new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), _recurring, _currency, ledger, _dates);
         _debtService = new DebtService(_debts, FakeAccounts.WithCash(), _currency, _dates);
         _budget = new BudgetService(_plans, _categories, _expenses, ledger, _income, _dates);
-        _service = new ForecastService(_expenses, _recurring, _debts, _categories, _currency, _budget, _income, _dates);
+        var cardService = new CreditCardService(new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), new FakeRepository<CreditCardPayment>(), _expenses, _accounts, _categories, _currency, _dates);
+        var projection = new CardProjectionService(cardService, new FakeRepository<CreditCardPayment>(), _currency, _dates);
+        _service = new ForecastService(_expenses, _recurring, _debts, _categories, _currency, _budget, _income, projection, ledger, _dates);
     }
 
     private Task AddRecurringAsync(string name, decimal amount, DateOnly start, Frequency frequency, int category,
@@ -233,7 +235,7 @@ public class ForecastServiceTests
     // ---------- Variables ----------
 
     [Fact]
-    public async Task Variables_UseTheAverageOfTheLastThreeFullMonths()
+    public async Task Variables_UseTheMedianOfTheLastThreeFullMonths()
     {
         await AddOneTimeAsync(3_000m, new DateOnly(2026, 8, 10));
         await AddOneTimeAsync(2_000m, new DateOnly(2026, 9, 10));
@@ -244,7 +246,7 @@ public class ForecastServiceTests
         var next = await _service.GetNextMonthAsync();
         var year = await _service.GetNextYearAsync();
 
-        Assert.Equal(3_000m, next.VariablesTotal);                  // 9,000 / 3
+        Assert.Equal(3_000m, next.VariablesTotal);                  // median of 3,000, 2,000 and 4,000
         Assert.Equal(36_000m, year.VariablesTotal);
         Assert.Equal(VariableBasis.History, next.VariableItems.Single().Basis);
         Assert.True(next.UsesHistory);
@@ -254,7 +256,7 @@ public class ForecastServiceTests
     [Fact]
     public async Task Variables_RestOfYear_ScalesTheCurrentMonthByRemainingDays()
     {
-        await AddOneTimeAsync(9_000m, new DateOnly(2026, 10, 10));  // 3,000 per month
+        await AddOneTimeAsync(3_000m, new DateOnly(2026, 10, 10));  // 3,000 per month
 
         var rest = await _service.GetRestOfYearAsync();
 
@@ -287,7 +289,7 @@ public class ForecastServiceTests
 
         var next = await _service.GetNextMonthAsync();
 
-        Assert.Equal(1_000m, next.VariablesTotal);
+        Assert.Equal(3_000m, next.VariablesTotal);
         Assert.Equal(VariableBasis.History, next.VariableItems.Single().Basis);
     }
 
@@ -320,7 +322,7 @@ public class ForecastServiceTests
     {
         await AddSalaryAsync(50_000m);
         await AddRecurringAsync("Luz", 1_300m, new DateOnly(2026, 1, 20), Frequency.Monthly, Food);
-        await AddOneTimeAsync(9_000m, new DateOnly(2026, 10, 10));
+        await AddOneTimeAsync(3_000m, new DateOnly(2026, 10, 10));
 
         var next = await _service.GetNextMonthAsync();
 
@@ -358,7 +360,7 @@ public class ForecastServiceTests
         await AddSalaryAsync(50_000m);
         await AddRecurringAsync("Seguro", 20_000m, new DateOnly(2025, 11, 25), Frequency.Annual, Insurance);
         await AddRecurringAsync("Luz", 1_300m, new DateOnly(2026, 1, 20), Frequency.Monthly, Food);
-        await AddOneTimeAsync(9_000m, new DateOnly(2026, 10, 10));
+        await AddOneTimeAsync(3_000m, new DateOnly(2026, 10, 10));
         await _debtService.CreateAsync(SmallDebt(30_000m, 1_000m));
 
         var year = await _service.GetNextYearAsync();

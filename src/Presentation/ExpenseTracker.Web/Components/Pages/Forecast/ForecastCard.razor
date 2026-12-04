@@ -96,6 +96,32 @@
                     <p class="forecast-note">@VariablesNote</p>
                 }
 
+                @if (Data.FinancialCostsTotal > 0)
+                {
+                    <h3>Costos financieros <span class="text-muted">· <MoneyText Amount="Data.FinancialCostsTotal" Currency="BaseCurrency" /></span></h3>
+                    <p class="text-muted">Intereses estimados de las tarjetas que no sueles pagar completas.</p>
+                }
+
+                @if (Data.CategoryItems.Count > 0)
+                {
+                    <h3>Por categoría</h3>
+                    <ul class="forecast-list">
+                        @foreach (var item in Data.CategoryItems)
+                        {
+                            <li>
+                                <CategoryChip Name="@item.CategoryName" Color="@item.CategoryColor" />
+                                <span class="forecast-list__plan">
+                                    Estimado <MoneyText Amount="item.Amount" Currency="BaseCurrency" />
+                                    @if (item.PlanAmount is { } plan)
+                                    {
+                                        <span class="text-muted">Plan <MoneyText Amount="plan" Currency="BaseCurrency" /></span>
+                                    }
+                                </span>
+                            </li>
+                        }
+                    </ul>
+                }
+
                 @if (ShowMonths && Data.Months.Count > 1)
                 {
                     <h3>Mes a mes</h3>
@@ -107,6 +133,10 @@
                                     <th scope="col" class="num">Recurr.</th>
                                     <th scope="col" class="num">Deudas</th>
                                     <th scope="col" class="num">Variab.</th>
+                                    @if (Data.FinancialCostsTotal > 0)
+                                    {
+                                        <th scope="col" class="num">Interés</th>
+                                    }
                                     <th scope="col" class="num">Gastos</th>
                                     <th scope="col" class="num">Ingresos</th>
                                     <th scope="col" class="num">Balance</th>
@@ -120,6 +150,10 @@
                                         <td class="num"><MoneyText Amount="m.Recurring" Currency="BaseCurrency" /></td>
                                         <td class="num"><MoneyText Amount="m.Debts" Currency="BaseCurrency" /></td>
                                         <td class="num"><MoneyText Amount="m.Variables" Currency="BaseCurrency" /></td>
+                                        @if (Data.FinancialCostsTotal > 0)
+                                        {
+                                            <td class="num"><MoneyText Amount="m.FinancialCosts" Currency="BaseCurrency" /></td>
+                                        }
                                         <td class="num"><MoneyText Amount="m.TotalExpenses" Currency="BaseCurrency" /></td>
                                         <td class="num"><MoneyText Amount="m.Income" Currency="BaseCurrency" /></td>
                                         <td class="num @(m.Balance < 0 ? "forecast-card__balance--negative" : "forecast-card__balance--positive")"><MoneyText Amount="m.Balance" Currency="BaseCurrency" /></td>
@@ -158,8 +192,8 @@
 
     private string VariablesNote => (Data.UsesHistory, Data.UsesPlan) switch
     {
-        (true, true) => "Variables estimadas con el promedio de los últimos 3 meses (o con tu Plan donde no hay historial).",
+        (true, true) => "Variables estimadas con la mediana de los últimos 3 meses (o con tu Plan donde no hay historial).",
         (false, true) => "Variables estimadas con tu Plan, porque aún no hay historial.",
-        _ => "Variables estimadas con el promedio de los últimos 3 meses."
+        _ => "Variables estimadas con la mediana de los últimos 3 meses."
     };
 }

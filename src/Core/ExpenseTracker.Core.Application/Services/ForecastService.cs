@@ -1,12 +1,17 @@
+using ExpenseTracker.Core.Application.DTOs.Expenses;
 using ExpenseTracker.Core.Application.DTOs.Forecast;
 using ExpenseTracker.Core.Application.Helpers;
 using ExpenseTracker.Core.Application.Interfaces;
 using ExpenseTracker.Core.Domain.Entities;
+using ExpenseTracker.Core.Domain.Enums;
 using ExpenseTracker.Core.Domain.Helpers;
 
 namespace ExpenseTracker.Core.Application.Services;
 
-/// <summary>Expense estimates (rule 5.7): Estimate = Recurring + Debts + Variables, with projected income.</summary>
+/// <summary>
+/// Estimated consumption: Recurring + Debts + Variables + card interest, with projected income. A card purchase
+/// counts in the month it is made; paying the card is not consumption (see <see cref="CashFlowService"/>).
+/// </summary>
 public class ForecastService
 {
     private const int HistoryMonths = 3;
@@ -18,6 +23,8 @@ public class ForecastService
     private readonly CurrencyService _currency;
     private readonly BudgetService _budget;
     private readonly IncomeService _income;
+    private readonly CardProjectionService _cards;
+    private readonly MonthlyLedgerService _ledger;
     private readonly IDateProvider _dateProvider;
 
     public ForecastService(
@@ -28,6 +35,8 @@ public class ForecastService
         CurrencyService currency,
         BudgetService budget,
         IncomeService income,
+        CardProjectionService cards,
+        MonthlyLedgerService ledger,
         IDateProvider dateProvider)
     {
         _expenses = expenses;
@@ -37,6 +46,8 @@ public class ForecastService
         _currency = currency;
         _budget = budget;
         _income = income;
+        _cards = cards;
+        _ledger = ledger;
         _dateProvider = dateProvider;
     }
 
@@ -83,7 +94,11 @@ public class ForecastService
         var categories = (await _categories.ListAsync()).ToDictionary(c => c.Id);
         var converter = recurring.Count > 0 || debts.Count > 0 ? await _currency.GetConverterAsync() : null;
 
-        var historyRates = await GetHistoryMonthlyAmountsAsync(thisMonth);
+        var spending = await GetSpendingAsync(to);
+        var statements = await _cards.ProjectAsync(spending.Cards, spending.CardPurchases, to);
+        var historyRates = spending.History;
+        var planned = new Dictionary<int, decimal>();
+        var byCategory = new Dictionary<int, decimal>();
         var assignedByMonth = await _budget.GetAssignedByMonthAsync(from, to);
         var incomeByMonth = await _income.GetProjectedIncomeByMonthAsync(from, to);
 
@@ -123,6 +138,7 @@ public class ForecastService
 
                 var amount = dates.Sum(date => converter!.ToBase(expense.Amount, expense.Currency, date));
                 month.Recurring += amount;
+                byCategory[expense.CategoryId] = byCategory.GetValueOrDefault(expense.CategoryId) + amount;
                 AddItem(recurringItems, expense.Id, expense.Name, CategoryName(categories, expense.CategoryId), count, amount);
             }
 
@@ -152,12 +168,20 @@ public class ForecastService
                 var amount = rate.Monthly * share;
                 month.Variables += amount;
                 variableTotals[categoryId] = variableTotals.GetValueOrDefault(categoryId) + amount;
+                byCategory[categoryId] = byCategory.GetValueOrDefault(categoryId) + amount;
             }
+
+            foreach (var (categoryId, assigned) in assignedByMonth[monthStart])
+                planned[categoryId] = planned.GetValueOrDefault(categoryId) + assigned * share;
+
+            month.FinancialCosts = Round(statements
+                .Where(x => x.InterestDate >= windowStart && x.InterestDate <= windowEnd)
+                .Sum(x => x.Interest));
 
             month.Recurring = Round(month.Recurring);
             month.Debts = Round(month.Debts);
             month.Variables = Round(month.Variables);
-            month.TotalExpenses = month.Recurring + month.Debts + month.Variables;
+            month.TotalExpenses = month.Recurring + month.Debts + month.Variables + month.FinancialCosts;
             month.Income = Round(incomeByMonth.GetValueOrDefault(monthStart));
             month.Balance = month.Income - month.TotalExpenses;
             result.Months.Add(month);
@@ -178,37 +202,163 @@ public class ForecastService
             .OrderByDescending(v => v.Amount)
             .ToList();
 
+        result.CategoryItems = byCategory.Keys.Union(planned.Keys)
+            .Select(id => new ForecastCategoryDto
+            {
+                CategoryName = CategoryName(categories, id),
+                CategoryColor = categories.TryGetValue(id, out var c) ? c.Color : "#6C757D",
+                Amount = Round(byCategory.GetValueOrDefault(id)),
+                PlanAmount = planned.TryGetValue(id, out var assigned) ? Round(assigned) : null
+            })
+            .Where(c => c.Amount > 0 || c.PlanAmount > 0)
+            .OrderByDescending(c => c.Amount)
+            .ToList();
+
+        result.FinancialCostsTotal = result.Months.Sum(m => m.FinancialCosts);
         result.RecurringTotal = result.Months.Sum(m => m.Recurring);
         result.DebtsTotal = result.Months.Sum(m => m.Debts);
         result.VariablesTotal = result.Months.Sum(m => m.Variables);
-        result.TotalExpenses = result.RecurringTotal + result.DebtsTotal + result.VariablesTotal;
+        result.TotalExpenses = result.RecurringTotal + result.DebtsTotal + result.VariablesTotal + result.FinancialCostsTotal;
         result.ProjectedIncome = result.Months.Sum(m => m.Income);
         result.Balance = result.ProjectedIncome - result.TotalExpenses;
         return result;
     }
 
-    // ---------- Variables ----------
+    // ---------- Where it is paid from ----------
 
-    private sealed class VariableRate
+    /// <summary>
+    /// The expected spending from tomorrow to <paramref name="to"/>, split into what leaves the accounts (by month)
+    /// and what is charged to the cards. In the current month it includes what is expected and not confirmed yet.
+    /// </summary>
+    public async Task<EstimatedSpending> GetSpendingAsync(DateOnly to)
     {
-        public decimal Monthly { get; init; }
-        public VariableBasis Basis { get; init; }
+        var today = _dateProvider.Today;
+        var thisMonth = FirstOfMonth(today);
+        var recurring = await _templates.GetActiveAsync(thisMonth, to);
+        var converter = recurring.Count > 0 ? await _currency.GetConverterAsync() : null;
+        var assignedByMonth = await _budget.GetAssignedByMonthAsync(thisMonth, to);
+
+        var spending = new EstimatedSpending { Cards = await _cards.GetActiveCardsAsync() };
+        var balances = spending.Cards.SelectMany(c => c.Balances).ToList();
+        var origins = await LoadHistoryAsync(thisMonth, spending);
+
+        void Add(DateOnly date, int? balanceId, decimal amount)
+        {
+            var month = FirstOfMonth(date);
+            if (balanceId is { } id && balances.Any(b => b.Id == id))
+                spending.CardPurchases.Add(new CardPurchase { BalanceId = id, Date = date, Amount = amount });
+            else
+                spending.FromAccounts[month] = spending.FromAccounts.GetValueOrDefault(month) + amount;
+        }
+
+        // The card a recurring expense is charged to; without a chosen one, the first in its currency.
+        int? CardOf(RecurringExpense? template)
+            => template?.DefaultPaymentMethod != PaymentMethod.CreditCard
+                ? null
+                : template.DefaultCreditCardBalanceId
+                  ?? (balances.FirstOrDefault(b => b.Currency == template.Currency) ?? balances.FirstOrDefault())?.Id;
+
+        var tomorrow = today.AddDays(1);
+        foreach (var item in (await _ledger.GetMonthAsync(today.Year, today.Month))
+                     .Where(i => i.Source == LedgerSource.RecurringExpense && i.Status == LedgerStatus.Pending))
+        {
+            var date = item.Date > today ? item.Date : today;
+            Add(date, CardOf(recurring.FirstOrDefault(t => t.Id == item.RecurringExpenseId)), item.AmountInBase);
+        }
+
+        for (var monthStart = thisMonth; monthStart <= to; monthStart = monthStart.AddMonths(1))
+        {
+            var daysInMonth = DateTime.DaysInMonth(monthStart.Year, monthStart.Month);
+            var monthEnd = new DateOnly(monthStart.Year, monthStart.Month, daysInMonth);
+            var windowStart = tomorrow > monthStart ? tomorrow : monthStart;
+            var windowEnd = to < monthEnd ? to : monthEnd;
+            if (windowEnd < windowStart)
+                continue;
+
+            if (monthStart != thisMonth)
+            {
+                foreach (var template in recurring)
+                foreach (var date in RecurrenceCalculator.GetOccurrences(
+                             template.StartDate, template.Frequency, template.EndDate, windowStart, windowEnd))
+                    Add(date, CardOf(template), converter!.ToBase(template.Amount, template.Currency, date));
+            }
+
+            var days = windowEnd.DayNumber - windowStart.DayNumber + 1;
+            foreach (var (categoryId, rate) in AddPlanRates(spending.History, assignedByMonth[monthStart], recurring, converter, monthStart))
+            {
+                var perDay = rate.Monthly / daysInMonth;
+                var shares = origins.GetValueOrDefault(categoryId) ?? new List<(int? BalanceId, decimal Share)> { (null, 1m) };
+                foreach (var (balanceId, share) in shares)
+                {
+                    if (balanceId is null)
+                    {
+                        Add(windowStart, null, perDay * days * share);
+                        continue;
+                    }
+
+                    // Day by day, so each purchase falls in its own billing cycle.
+                    for (var date = windowStart; date <= windowEnd; date = date.AddDays(1))
+                        Add(date, balanceId, perDay * share);
+                }
+            }
+        }
+
+        return spending;
     }
 
-    /// <summary>Monthly average of variable (one-time) spending per category over the last 3 full months.</summary>
-    private async Task<Dictionary<int, VariableRate>> GetHistoryMonthlyAmountsAsync(DateOnly thisMonth)
+    // ---------- Variables ----------
+
+    /// <summary>
+    /// Fills the monthly estimate of variable spending per category (the median of the last 3 full months, or of the
+    /// ones there is history for) and returns which part of each category was paid with each card.
+    /// </summary>
+    private async Task<Dictionary<int, List<(int? BalanceId, decimal Share)>>> LoadHistoryAsync(DateOnly thisMonth, EstimatedSpending spending)
     {
         var historyFrom = thisMonth.AddMonths(-HistoryMonths);
+        var system = (await _categories.ListAsync(c => c.IsSystem)).Select(c => c.Id).ToHashSet();
+        // Cards that pay interest have it estimated apart, so what the bank charged them is not counted again.
+        var withInterest = spending.Cards.SelectMany(c => c.Balances)
+            .Where(b => b.AnnualInterestRate > 0)
+            .Select(b => (int?)b.Id)
+            .ToHashSet();
+
         // Only what is variable: neither what comes from a recurring expense nor what was marked extraordinary.
         var history = (await _expenses.GetByRangeAsync(historyFrom, thisMonth.AddDays(-1)))
-            .Where(e => e.RecurringExpenseId is null && !e.IsExtraordinary)
+            .Where(e => e.RecurringExpenseId is null && !e.IsExtraordinary
+                        && !(system.Contains(e.CategoryId) && withInterest.Contains(e.CreditCardBalanceId)))
             .ToList();
+        var origins = new Dictionary<int, List<(int? BalanceId, decimal Share)>>();
+        if (history.Count == 0)
+            return origins;
 
-        return history
-            .GroupBy(e => e.CategoryId)
-            .ToDictionary(
-                g => g.Key,
-                g => new VariableRate { Monthly = g.Sum(e => e.SignedAmountInBase) / HistoryMonths, Basis = VariableBasis.History });
+        var older = (await _expenses.ListAsync(e => e.Date < historyFrom && e.RecurringExpenseId == null && !e.IsExtraordinary)).Count > 0;
+        var first = older ? historyFrom : FirstOfMonth(history.Min(e => e.Date));
+        var months = Enumerable.Range(0, HistoryMonths).Select(i => historyFrom.AddMonths(i)).Where(m => m >= first).ToList();
+
+        foreach (var category in history.GroupBy(e => e.CategoryId))
+        {
+            var monthly = Median(months.Select(m => category.Where(e => FirstOfMonth(e.Date) == m).Sum(e => e.SignedAmountInBase)));
+            spending.History[category.Key] = new VariableRate { Monthly = Math.Max(0m, monthly), Basis = VariableBasis.History };
+
+            var paid = category.Where(e => !e.IsRefund).ToList();
+            var total = paid.Sum(e => e.AmountInBase);
+            if (total > 0)
+            {
+                origins[category.Key] = paid
+                    .GroupBy(e => e.PaymentMethod == PaymentMethod.CreditCard ? e.CreditCardBalanceId : null)
+                    .Select(g => (g.Key, g.Sum(e => e.AmountInBase) / total))
+                    .ToList();
+            }
+        }
+
+        return origins;
+    }
+
+    private static decimal Median(IEnumerable<decimal> values)
+    {
+        var sorted = values.Order().ToList();
+        var middle = sorted.Count / 2;
+        return sorted.Count % 2 == 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2m;
     }
 
     /// <summary>

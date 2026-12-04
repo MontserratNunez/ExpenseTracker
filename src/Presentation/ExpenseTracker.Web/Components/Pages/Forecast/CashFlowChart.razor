@@ -1,0 +1,70 @@
+@using System.Globalization
+@using ExpenseTracker.Core.Application.DTOs.Forecast
+@using ExpenseTracker.Core.Application.Helpers
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+
+@* Money in and out per month (two bars) and the projected balance (line). The table under the chart has the numbers. *@
+<figure class="bar-chart">
+    <svg viewBox="0 0 @W @H" role="img" class="bar-chart__svg" preserveAspectRatio="xMidYMid meet"
+         aria-label="Entradas, salidas y saldo proyectado por mes. Los valores están en la tabla.">
+        <line class="bar-chart__grid" x1="0" x2="@W" y1="@Num(Y(0))" y2="@Num(Y(0))"></line>
+
+        @for (var i = 0; i < Months.Count; i++)
+        {
+            var m = Months[i];
+            var center = i * Step + Step / 2;
+            var width = Math.Min(24m, Step * 0.3m);
+            <g>
+                <rect class="flow-chart__in" x="@Num(center - width)" y="@Num(Y(m.Income))" width="@Num(width)" height="@Num(Y(0) - Y(m.Income))"></rect>
+                <rect class="flow-chart__out" x="@Num(center)" y="@Num(Y(m.Outflows))" width="@Num(width)" height="@Num(Y(0) - Y(m.Outflows))"></rect>
+                <title>@Tooltip(m)</title>
+            </g>
+            @SvgText(m.Closing < 0 ? "bar-chart__label flow-chart__negative" : "bar-chart__label", center, H - 8,
+                UiLabels.ShortMonthName(m.Month) + (m.Closing < 0 ? " !" : ""))
+        }
+
+        <polyline class="bar-chart__line" fill="none" points="@Points"></polyline>
+        @for (var i = 0; i < Months.Count; i++)
+        {
+            <circle class="@(Months[i].Closing < 0 ? "flow-chart__dot flow-chart__dot--negative" : "flow-chart__dot")"
+                    cx="@Num(i * Step + Step / 2)" cy="@Num(Y(Months[i].Closing))" r="3"></circle>
+        }
+    </svg>
+
+    <figcaption class="bar-chart__legend">
+        <span><span class="bar-chart__swatch flow-chart__swatch--in" aria-hidden="true"></span> Entradas</span>
+        <span><span class="bar-chart__swatch flow-chart__swatch--out" aria-hidden="true"></span> Salidas</span>
+        <span><span class="bar-chart__swatch bar-chart__swatch--line" aria-hidden="true"></span> Saldo proyectado</span>
+    </figcaption>
+</figure>
+
+@code {
+    private const decimal W = 640m, H = 240m, Top = 12m, Bottom = 28m;
+
+    [Parameter, EditorRequired]
+    public List<CashFlowMonthDto> Months { get; set; } = new();
+
+    [Parameter]
+    public Currency Currency { get; set; } = Currency.DOP;
+
+    private decimal Step => W / Math.Max(1, Months.Count);
+
+    private decimal Max => Math.Max(1m, Months.Max(m => Math.Max(Math.Max(m.Income, m.Outflows), m.Closing)));
+
+    private decimal Min => Math.Min(0m, Months.Min(m => m.Closing));
+
+    private decimal Y(decimal value) => Top + (H - Top - Bottom) * (Max - value) / (Max - Min);
+
+    private string Points => string.Join(" ", Months.Select((m, i) => $"{Num(i * Step + Step / 2)},{Num(Y(m.Closing))}"));
+
+    private string Tooltip(CashFlowMonthDto m)
+        => $"{UiLabels.ShortMonthName(m.Month)} {m.Year}: entradas {MoneyFormatter.Format(m.Income, Currency)}, " +
+           $"salidas {MoneyFormatter.Format(m.Outflows, Currency)}, saldo {MoneyFormatter.Format(m.Closing, Currency)}";
+
+    // Razor reserves the <text> tag, so the SVG text elements are written as markup strings.
+    private static MarkupString SvgText(string css, decimal x, decimal y, string content)
+        => new($"<text class=\"{css}\" x=\"{Num(x)}\" y=\"{Num(y)}\" text-anchor=\"middle\">{System.Net.WebUtility.HtmlEncode(content)}</text>");
+
+    private static string Num(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+}

@@ -191,3 +191,23 @@
     text-align: left;
     text-decoration: underline;
 }
+
+
+/* Consumption | cash flow */
+.forecast-views, .forecast-periods { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.forecast-method { margin-bottom: var(--space-4); }
+.forecast-periods { margin-bottom: var(--space-4); }
+.forecast-start { font-size: var(--text-sm); }
+.forecast-list__plan { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+.forecast-list li > .chip { flex-shrink: 0; max-width: 100%; }
+.forecast-list li:has(.forecast-list__plan) { flex-wrap: wrap; }
+.forecast-list__plan { margin-left: auto; }
+.forecast-flow { margin-top: var(--space-4); }
+.flow-chart__in { fill: var(--color-available); }
+.flow-chart__out { fill: var(--color-spent); }
+.flow-chart__dot { fill: var(--color-text-muted); }
+.flow-chart__dot--negative { fill: var(--color-spent-strong); }
+.bar-chart__label.flow-chart__negative { fill: var(--color-spent-strong); font-weight: 600; }
+.flow-chart__swatch--in, .flow-chart__swatch--out { width: 12px; height: 12px; border-radius: 3px; }
+.flow-chart__swatch--in { background: var(--color-available); }
+.flow-chart__swatch--out { background: var(--color-spent); }

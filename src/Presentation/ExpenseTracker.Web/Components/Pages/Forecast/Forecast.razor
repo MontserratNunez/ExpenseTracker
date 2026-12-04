@@ -6,14 +6,23 @@
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
 @inject ForecastService ForecastService
+@inject CashFlowService CashFlowService
 @inject CurrencyService CurrencyService
 @inject IDateProvider DateProvider
 
 <PageTitle>Estimaciones · Expense Tracker</PageTitle>
 
-<PageHeader Title="Estimaciones" Subtitle="Cuánto se espera gastar según tus gastos recurrentes, tus deudas y tu ritmo de gasto variable." />
+<PageHeader Title="Estimaciones" Subtitle="Cuánto se espera gastar y cuándo sale el dinero de tus cuentas." />
 
 <ErrorAlert @bind-Message="error" />
+
+<div class="forecast-views" role="group" aria-label="Vista">
+    <AppButton Variant="@(showFlow ? AppButton.ButtonVariant.Secondary : AppButton.ButtonVariant.Primary)"
+               aria-pressed="@(showFlow ? "false" : "true")" OnClick="() => showFlow = false">Consumo</AppButton>
+    <AppButton Variant="@(showFlow ? AppButton.ButtonVariant.Primary : AppButton.ButtonVariant.Secondary)"
+               aria-pressed="@(showFlow ? "true" : "false")" OnClick="() => showFlow = true">Flujo de caja</AppButton>
+</div>
+<p class="forecast-note forecast-method">Variables: mediana de los últimos 3 meses, sin gastos extraordinarios.</p>
 
 @if (loading)
 {
@@ -23,7 +32,11 @@
         <Skeleton Height="12rem" />
     </div>
 }
-else if (nextMonth is not null && restOfYear is not null && nextYear is not null)
+else if (showFlow && cashFlow is not null)
+{
+    <CashFlowView Data="cashFlow" BaseCurrency="baseCurrency" />
+}
+else if (!showFlow && nextMonth is not null && restOfYear is not null && nextYear is not null)
 {
     var today = DateProvider.Today;
     var next = new DateOnly(today.Year, today.Month, 1).AddMonths(1);
@@ -49,6 +62,8 @@ else if (nextMonth is not null && restOfYear is not null && nextYear is not null
     private ForecastDto? nextMonth;
     private ForecastDto? restOfYear;
     private ForecastDto? nextYear;
+    private CashFlowDto? cashFlow;
+    private bool showFlow;
 
     private List<BarChart.BarPoint> Bars => nextYear!.Months
         .Select(m => new BarChart.BarPoint { Label = UiLabels.ShortMonthName(m.Month), Value = m.TotalExpenses })
@@ -67,6 +82,7 @@ else if (nextMonth is not null && restOfYear is not null && nextYear is not null
             nextMonth = await ForecastService.GetNextMonthAsync();
             restOfYear = await ForecastService.GetRestOfYearAsync();
             nextYear = await ForecastService.GetNextYearAsync();
+            cashFlow = await CashFlowService.GetAsync();
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {

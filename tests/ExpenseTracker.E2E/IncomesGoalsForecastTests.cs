@@ -284,13 +284,13 @@ public class IncomesGoalsForecastTests
         var fill = await chart.Locator(".bar-chart__bar rect").First.EvaluateAsync<string>("e => getComputedStyle(e).fill");
         Assert.NotEqual("rgb(0, 0, 0)", fill);   // the bars use the blue accent
 
-        // The breakdown opens with a chevron that turns.
-        var toggle = cards.Nth(1).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Ver desglose" });
+        // The breakdown opens with a chevron that turns (next year: it always has twelve months).
+        var toggle = cards.Nth(2).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Ver desglose" });
         await Expect(toggle).ToHaveAttributeAsync("aria-expanded", "false");
-        await Tab.ClickUntilAsync(toggle, cards.Nth(1).GetByRole(AriaRole.Heading, new LocatorGetByRoleOptions { Name = "Recurrentes" }));
-        await Expect(cards.Nth(1).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Ocultar desglose" })).ToHaveAttributeAsync("aria-expanded", "true");
-        await Expect(cards.Nth(1).Locator(".forecast-card__chevron--open")).ToHaveCountAsync(1);
-        await Expect(cards.Nth(1).GetByRole(AriaRole.Heading, new LocatorGetByRoleOptions { Name = "Mes a mes" })).ToBeVisibleAsync();
+        await Tab.ClickUntilAsync(toggle, cards.Nth(2).GetByRole(AriaRole.Heading, new LocatorGetByRoleOptions { Name = "Recurrentes" }));
+        await Expect(cards.Nth(2).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Ocultar desglose" })).ToHaveAttributeAsync("aria-expanded", "true");
+        await Expect(cards.Nth(2).Locator(".forecast-card__chevron--open")).ToHaveCountAsync(1);
+        await Expect(cards.Nth(2).GetByRole(AriaRole.Heading, new LocatorGetByRoleOptions { Name = "Mes a mes" })).ToBeVisibleAsync();
         await tab.ShotAsync("estimaciones-rediseno", fullPage: true);
 
         Assert.Empty(tab.ConsoleErrors);

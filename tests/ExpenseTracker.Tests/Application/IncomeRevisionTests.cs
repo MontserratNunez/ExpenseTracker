@@ -35,7 +35,9 @@ public class IncomeRevisionTests
         _income = new IncomeService(_sources, new FakeRepository<Income>(), _plans, new FakeRepository<Account>(), new FakeRepository<SkippedOccurrence>(), _currency, _dates);
         var ledger = new MonthlyLedgerService(expenses, recurring, debts, _currency, _dates);
         _budget = new BudgetService(_plans, categories, expenses, ledger, _income, _dates);
-        _forecast = new ForecastService(expenses, recurring, debts, categories, _currency, _budget, _income, _dates);
+        var cards = new CreditCardService(new FakeRepository<CreditCard>(), new FakeRepository<CreditCardBalance>(), new FakeRepository<CreditCardPayment>(), expenses, new FakeRepository<Account>(), categories, _currency, _dates);
+        var projection = new CardProjectionService(cards, new FakeRepository<CreditCardPayment>(), _currency, _dates);
+        _forecast = new ForecastService(expenses, recurring, debts, categories, _currency, _budget, _income, projection, ledger, _dates);
     }
 
     private static DateOnly Month(int year, int month) => new(year, month, 1);

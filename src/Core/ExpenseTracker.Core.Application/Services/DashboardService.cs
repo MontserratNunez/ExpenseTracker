@@ -91,7 +91,15 @@ public class DashboardService
             })
             .ToList();
 
-        dashboard.NextMonthEstimate = (await _forecast.GetNextMonthAsync()).TotalExpenses;
+        try
+        {
+            dashboard.NextMonthEstimate = (await _forecast.GetNextMonthAsync()).TotalExpenses;
+        }
+        catch (InvalidOperationException ex)
+        {
+            dashboard.MoneyError ??= ex.Message;
+        }
+
         return dashboard;
     }
 
