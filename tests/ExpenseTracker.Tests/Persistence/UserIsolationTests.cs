@@ -18,6 +18,9 @@ public class UserIsolationTests : IDisposable
     public UserIsolationTests()
     {
         _connection.Open();
+        // SQL Server functions used by column defaults.
+        _connection.CreateFunction("SUSER_SNAME", () => "test");
+        _connection.CreateFunction("SYSUTCDATETIME", () => DateTime.UtcNow);
         _factory = new TestFactory(_connection, _user);
         using var context = _factory.CreateDbContext();
         context.Database.EnsureCreated();
@@ -32,6 +35,25 @@ public class UserIsolationTests : IDisposable
         var category = new Category { Name = name };
         await repo.AddAsync(category);
         return category.Id;
+    }
+
+    [Fact]
+    public async Task IncomeSource_KeepsItsAccountAndAutomaticConfirmation()
+    {
+        _user.UserId = "user-a";
+        var account = new Account { Name = "Banco", Currency = Currency.DOP };
+        await new Repository<Account>(_factory).AddAsync(account);
+        var repo = new IncomeSourceRepository(_factory);
+        var source = new IncomeSource { Name = "Sueldo", StartDate = new DateOnly(2026, 1, 1) };
+        await repo.SaveAsync(source);
+
+        source.DefaultAccountId = account.Id;
+        source.AutoConfirm = true;
+        await repo.SaveAsync(source);
+
+        var saved = Assert.Single(await repo.GetAllWithRevisionsAsync());
+        Assert.True(saved.AutoConfirm);
+        Assert.Equal(account.Id, saved.DefaultAccountId);
     }
 
     [Fact]

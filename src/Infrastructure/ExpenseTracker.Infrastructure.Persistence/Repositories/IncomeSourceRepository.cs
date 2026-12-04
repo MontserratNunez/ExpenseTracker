@@ -41,6 +41,8 @@ public class IncomeSourceRepository : Repository<IncomeSource>, IIncomeSourceRep
         target.StartDate = source.StartDate;
         target.EndDate = source.EndDate;
         target.IsActive = source.IsActive;
+        target.DefaultAccountId = source.DefaultAccountId;
+        target.AutoConfirm = source.AutoConfirm;
 
         // Revisions are matched by month: there is one per month in each source.
         var wanted = source.Revisions.ToDictionary(r => r.EffectiveFrom);
@@ -63,6 +65,9 @@ public class IncomeSourceRepository : Repository<IncomeSource>, IIncomeSourceRep
             current.Currency = revision.Currency;
             current.Frequency = revision.Frequency;
             current.Note = revision.Note;
+            current.AppliesSocialSecurity = revision.AppliesSocialSecurity;
+            current.AppliesIncomeTax = revision.AppliesIncomeTax;
+            current.OtherDeductionsMonthly = revision.OtherDeductionsMonthly;
         }
 
         await context.SaveChangesAsync();
