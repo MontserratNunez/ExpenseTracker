@@ -125,12 +125,17 @@ public class PayrollDeductionTests
     }
 
     [Fact]
-    public async Task ABiweeklySalary_InAMonthWithThreePayments()
+    public async Task AQuincenalSalary_IsTheMonthlyGross_PaidInTwoHalves()
     {
-        await SalaryAsync(25000m, Frequency.Biweekly, new DateOnly(2026, 5, 1));
+        await SalaryAsync(30000m, Frequency.Biweekly, new DateOnly(2026, 5, 1));
 
-        // May 2026: the 1st, 15th and 29th.
-        Assert.Equal(67786.50m, (await _income.GetMonthlyIncomeAsync(2026, 5)).Total);
+        var payroll = Assert.Single(await _income.GetPayrollBreakdownAsync(2026, 5)).Payroll;
+        var payments = await _income.GetOccurrencesAsync(2026, 5);
+
+        Assert.Equal(30000m, payroll.GrossMonthly);
+        Assert.Equal(2, payments.Count);
+        Assert.All(payments, p => Assert.Equal(15000m, p.Deductions!.Gross));
+        Assert.Equal(payroll.NetMonthly, (await _income.GetMonthlyIncomeAsync(2026, 5)).Total);
     }
 
     [Fact]

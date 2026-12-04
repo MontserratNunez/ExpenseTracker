@@ -43,7 +43,9 @@ public class FakeIncomeSourceRepository : FakeRepository<IncomeSource>, IIncomeS
             Note = r.Note,
             AppliesSocialSecurity = r.AppliesSocialSecurity,
             AppliesIncomeTax = r.AppliesIncomeTax,
-            OtherDeductionsMonthly = r.OtherDeductionsMonthly
+            OtherDeductionsMonthly = r.OtherDeductionsMonthly,
+            FirstPayDay = r.FirstPayDay,
+            SecondPayDay = r.SecondPayDay
         }).ToList()
     };
 }

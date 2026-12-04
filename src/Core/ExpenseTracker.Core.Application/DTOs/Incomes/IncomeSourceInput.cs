@@ -18,6 +18,10 @@ public class IncomeSourceInput
     public bool AppliesIncomeTax { get; set; }
     public decimal OtherDeductionsMonthly { get; set; }
 
+    /// <summary>Quincenal only: the two days of the month it is paid.</summary>
+    public int FirstPayDay { get; set; } = 15;
+    public int SecondPayDay { get; set; } = 30;
+
     [Display(Name = "Moneda")]
     public Currency Currency { get; set; } = Currency.DOP;
 

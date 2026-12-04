@@ -109,6 +109,10 @@ else if (tab == Tab.Recurring)
                         <DropdownMenu AriaLabel="@($"Acciones de {s.Name}")" Items="SourceMenu(s)" />
                     </header>
                     <div class="income-card__amount"><MoneyText Amount="s.NetAmount" Currency="s.Currency" /></div>
+                    @if (s.Frequency == Frequency.Biweekly)
+                    {
+                        <p class="text-muted">Al mes, en dos pagos (días @s.FirstPayDay y @s.SecondPayDay)</p>
+                    }
                     @if (s.NetAmount != s.Amount)
                     {
                         <p class="text-muted">Bruto <MoneyText Amount="s.Amount" Currency="s.Currency" /> · Descuentos <MoneyText Amount="s.Amount - s.NetAmount" Currency="s.Currency" /></p>
@@ -162,6 +166,8 @@ else
                 @foreach (var item in expected)
                 {
                     var e = item;
+                    // It confirms itself on its date. Once due and still here, it could not: the user has to.
+                    var waitsForDate = e.AutoConfirm && e.State == OccurrenceState.Scheduled;
                     <li class="to-confirm__row">
                         <span class="to-confirm__what">
                             <strong>@e.Name</strong>
@@ -173,13 +179,16 @@ else
                                 }
                                 else
                                 {
-                                    <Badge Tone="Badge.BadgeTone.Gray" Icon="@Icons.Pending">Programado</Badge>
+                                    <Badge Tone="Badge.BadgeTone.Gray" Icon="@Icons.Pending">@(waitsForDate ? "Se confirma solo" : "Programado")</Badge>
                                 }
                             </span>
                         </span>
                         <span class="to-confirm__amount"><MoneyText Amount="e.Amount" Currency="e.Currency" /></span>
                         <span class="to-confirm__actions">
-                            <AppButton Size="AppButton.ButtonSize.Sm" Icon="@Icons.Confirm" AriaLabel="@($"Confirmar {e.Name}")" OnClick="() => StartConfirm(e)">Confirmar</AppButton>
+                            @if (!waitsForDate)
+                            {
+                                <AppButton Size="AppButton.ButtonSize.Sm" Icon="@Icons.Confirm" AriaLabel="@($"Confirmar {e.Name}")" OnClick="() => StartConfirm(e)">Confirmar</AppButton>
+                            }
                             <AppButton Variant="AppButton.ButtonVariant.Ghost" Size="AppButton.ButtonSize.Sm" Icon="@Icons.Skip"
                                        AriaLabel="@($"Omitir {e.Name}")" OnClick="() => SkipAsync(e)">Omitir</AppButton>
                         </span>
@@ -463,7 +472,9 @@ else
             AutoConfirm = s.AutoConfirm,
             AppliesSocialSecurity = s.AppliesSocialSecurity,
             AppliesIncomeTax = s.AppliesIncomeTax,
-            OtherDeductionsMonthly = s.OtherDeductionsMonthly
+            OtherDeductionsMonthly = s.OtherDeductionsMonthly,
+            FirstPayDay = s.FirstPayDay,
+            SecondPayDay = s.SecondPayDay
         };
         showSourceForm = true;
     }

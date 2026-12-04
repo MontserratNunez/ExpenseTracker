@@ -21,6 +21,10 @@ public class IncomeSourceRevision : UserOwnedEntity
     /// <summary>Other fixed payroll discounts per month (DOP). They do not change the tax base.</summary>
     public decimal OtherDeductionsMonthly { get; set; }
 
+    /// <summary>Quincenal only: the two days of the month it is paid.</summary>
+    public int FirstPayDay { get; set; } = 15;
+    public int SecondPayDay { get; set; } = 30;
+
     public Currency Currency { get; set; }
     public Frequency Frequency { get; set; } = Frequency.Monthly;
     public string? Note { get; set; }

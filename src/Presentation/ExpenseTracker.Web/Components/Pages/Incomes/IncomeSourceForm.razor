@@ -11,7 +11,7 @@
 
             <AppInput Label="Nombre" Placeholder="Sueldo trabajo" @bind-Value="Model.Name" />
 
-            <MoneyInput Label="@(Withheld ? "Sueldo bruto" : "Monto")" @bind-Amount="Model.Amount" @bind-Currency="Model.Currency" />
+            <MoneyInput Label="@AmountLabel" @bind-Amount="Model.Amount" @bind-Currency="Model.Currency" />
             @if (Withheld)
             {
                 <p class="form-field__hint">Monto antes de descuentos, como aparece en tu contrato.</p>
@@ -23,6 +23,10 @@
                     <option value="@frequency">@UiLabels.FrequencyName(frequency)</option>
                 }
             </AppSelect>
+            @if (Model.Frequency == Frequency.Biweekly)
+            {
+                <PayDayFields IdPrefix="source" @bind-First="Model.FirstPayDay" @bind-Second="Model.SecondPayDay" />
+            }
 
             <DeductionFields @key="Model" IdPrefix="source" @bind-SocialSecurity="Model.AppliesSocialSecurity"
                              @bind-IncomeTax="Model.AppliesIncomeTax" @bind-Other="Model.OtherDeductionsMonthly" />
@@ -128,9 +132,13 @@
     private bool ValuesChanged => Original is not null
         && (Model.Amount != Original.Amount || Model.Currency != Original.Currency || Model.Frequency != Original.Frequency
             || Model.AppliesSocialSecurity != Original.AppliesSocialSecurity || Model.AppliesIncomeTax != Original.AppliesIncomeTax
-            || Model.OtherDeductionsMonthly != Original.OtherDeductionsMonthly);
+            || Model.OtherDeductionsMonthly != Original.OtherDeductionsMonthly
+            || (Model.Frequency == Frequency.Biweekly
+                && (Model.FirstPayDay != Original.FirstPayDay || Model.SecondPayDay != Original.SecondPayDay)));
 
     private bool Withheld => Model.AppliesSocialSecurity || Model.AppliesIncomeTax;
+
+    private string AmountLabel => (Withheld ? "Sueldo bruto" : "Monto") + (Model.Frequency == Frequency.Biweekly ? " mensual" : "");
 
     protected override void OnParametersSet()
     {

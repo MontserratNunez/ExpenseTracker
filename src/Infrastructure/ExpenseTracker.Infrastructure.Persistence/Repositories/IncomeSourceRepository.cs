@@ -68,6 +68,8 @@ public class IncomeSourceRepository : Repository<IncomeSource>, IIncomeSourceRep
             current.AppliesSocialSecurity = revision.AppliesSocialSecurity;
             current.AppliesIncomeTax = revision.AppliesIncomeTax;
             current.OtherDeductionsMonthly = revision.OtherDeductionsMonthly;
+            current.FirstPayDay = revision.FirstPayDay;
+            current.SecondPayDay = revision.SecondPayDay;
         }
 
         await context.SaveChangesAsync();

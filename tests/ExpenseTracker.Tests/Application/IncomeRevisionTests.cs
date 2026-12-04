@@ -198,9 +198,9 @@ public class IncomeRevisionTests
         })).Id;
         TenPercentForSavings(id);
 
-        // January has three paydays and February two: the plan does not move.
-        Assert.Equal(260m, await AssignedAsync(1));
-        Assert.Equal(260m, await AssignedAsync(2));
+        // The amount is the month, however it is split.
+        Assert.Equal(120m, await AssignedAsync(1));
+        Assert.Equal(120m, await AssignedAsync(2));
     }
 
     [Fact]

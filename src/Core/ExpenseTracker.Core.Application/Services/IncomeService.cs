@@ -70,7 +70,8 @@ public class IncomeService : IIncomeResolver
             Frequency = input.Frequency,
             AppliesSocialSecurity = input.AppliesSocialSecurity,
             AppliesIncomeTax = input.AppliesIncomeTax,
-            OtherDeductionsMonthly = input.OtherDeductionsMonthly
+            OtherDeductionsMonthly = input.OtherDeductionsMonthly,
+            FirstPayDay = input.FirstPayDay, SecondPayDay = input.SecondPayDay
         });
         await _sources.SaveAsync(entity);
         return ToDto(entity);
@@ -100,6 +101,7 @@ public class IncomeService : IIncomeResolver
     {
         var source = await FindAsync(sourceId);
         ValidateValues(input.Amount, input.Currency, input.Frequency);
+        ValidatePayDays(input.Frequency, input.FirstPayDay, input.SecondPayDay);
         SetRevision(source, ChangeMonth(source.StartDate, effectiveFrom), ValuesOf(input));
         await _sources.SaveAsync(source);
     }
@@ -172,7 +174,8 @@ public class IncomeService : IIncomeResolver
         {
             Amount = input.Amount, Currency = input.Currency, Frequency = input.Frequency,
             AppliesSocialSecurity = input.AppliesSocialSecurity, AppliesIncomeTax = input.AppliesIncomeTax,
-            OtherDeductionsMonthly = input.OtherDeductionsMonthly
+            OtherDeductionsMonthly = input.OtherDeductionsMonthly,
+            FirstPayDay = input.FirstPayDay, SecondPayDay = input.SecondPayDay
         };
 
         var preview = new PayrollPreviewDto { Current = snapshot.Payroll(revision, first)! };
@@ -397,6 +400,7 @@ public class IncomeService : IIncomeResolver
             .Select(s => (s.IncomeSourceId!.Value, s.OccurrenceDate))
             .ToHashSet();
         var defaults = snapshot.Sources.ToDictionary(s => s.Id, s => s.DefaultAccountId);
+        var automatic = snapshot.Sources.Where(s => s.AutoConfirm && s.DefaultAccountId is not null).Select(s => s.Id).ToHashSet();
 
         return snapshot.Occurrences(from, to)
             .Where(o => !confirmed.Contains((o.SourceId, o.Date)) && !skipped.Contains((o.SourceId, o.Date)))
@@ -410,6 +414,7 @@ public class IncomeService : IIncomeResolver
                 AmountInBase = o.AmountInBase,
                 Deductions = o.Deductions,
                 DefaultAccountId = defaults.GetValueOrDefault(o.SourceId),
+                AutoConfirm = automatic.Contains(o.SourceId),
                 State = o.Date <= today ? OccurrenceState.ToConfirm : OccurrenceState.Scheduled
             })
             .OrderBy(e => e.Date)
@@ -509,7 +514,9 @@ public class IncomeService : IIncomeResolver
         var shown = ShownRevision(source);
         var valuesChanged = shown.Amount != input.Amount || shown.Currency != input.Currency || shown.Frequency != input.Frequency
             || shown.AppliesSocialSecurity != input.AppliesSocialSecurity || shown.AppliesIncomeTax != input.AppliesIncomeTax
-            || shown.OtherDeductionsMonthly != input.OtherDeductionsMonthly;
+            || shown.OtherDeductionsMonthly != input.OtherDeductionsMonthly
+            || (input.Frequency == Frequency.Biweekly
+                && (shown.FirstPayDay != input.FirstPayDay || shown.SecondPayDay != input.SecondPayDay));
 
         Apply(source, input);
 
@@ -525,7 +532,8 @@ public class IncomeService : IIncomeResolver
             {
                 Amount = input.Amount, Currency = input.Currency, Frequency = input.Frequency, Note = input.ChangeNote,
                 AppliesSocialSecurity = input.AppliesSocialSecurity, AppliesIncomeTax = input.AppliesIncomeTax,
-                OtherDeductionsMonthly = input.OtherDeductionsMonthly
+                OtherDeductionsMonthly = input.OtherDeductionsMonthly,
+                FirstPayDay = input.FirstPayDay, SecondPayDay = input.SecondPayDay
             });
         }
 
@@ -535,6 +543,7 @@ public class IncomeService : IIncomeResolver
     private async Task<(IncomeSource Source, PastImpactDto Impact)> PrepareCorrectionAsync(int sourceId, IncomeRevisionInput input)
     {
         ValidateValues(input.Amount, input.Currency, input.Frequency);
+        ValidatePayDays(input.Frequency, input.FirstPayDay, input.SecondPayDay);
         var from = FirstDay(input.EffectiveFrom);
         var until = input.Until is { } end ? FirstDay(end) : (DateOnly?)null;
         if (until < from)
@@ -582,14 +591,16 @@ public class IncomeService : IIncomeResolver
     {
         Amount = input.Amount, Currency = input.Currency, Frequency = input.Frequency, Note = input.Note,
         AppliesSocialSecurity = input.AppliesSocialSecurity, AppliesIncomeTax = input.AppliesIncomeTax,
-        OtherDeductionsMonthly = input.OtherDeductionsMonthly
+        OtherDeductionsMonthly = input.OtherDeductionsMonthly,
+        FirstPayDay = input.FirstPayDay, SecondPayDay = input.SecondPayDay
     };
 
     private static IncomeSourceRevision Copy(IncomeSourceRevision r) => new()
     {
         Amount = r.Amount, Currency = r.Currency, Frequency = r.Frequency, Note = r.Note,
         AppliesSocialSecurity = r.AppliesSocialSecurity, AppliesIncomeTax = r.AppliesIncomeTax,
-        OtherDeductionsMonthly = r.OtherDeductionsMonthly
+        OtherDeductionsMonthly = r.OtherDeductionsMonthly,
+        FirstPayDay = r.FirstPayDay, SecondPayDay = r.SecondPayDay
     };
 
     private static void SetRevision(IncomeSource source, DateOnly month, IncomeSourceRevision values)
@@ -608,6 +619,8 @@ public class IncomeService : IIncomeResolver
         revision.AppliesSocialSecurity = values.AppliesSocialSecurity;
         revision.AppliesIncomeTax = values.AppliesIncomeTax;
         revision.OtherDeductionsMonthly = values.OtherDeductionsMonthly;
+        revision.FirstPayDay = values.FirstPayDay;
+        revision.SecondPayDay = values.SecondPayDay;
     }
 
     private PastImpactDto Impact(IncomeSource before, IncomeSource after)
@@ -640,8 +653,9 @@ public class IncomeService : IIncomeResolver
             return string.Empty;
 
         var revision = source.GetRevision(month)!;
-        var dates = RecurrenceCalculator.GetOccurrences(
-            source.StartDate, revision.Frequency, source.EndDate, month, month.AddMonths(1).AddDays(-1));
+        var dates = IncomeSchedule.GetOccurrences(
+            source.StartDate, revision.Frequency, source.EndDate, month, month.AddMonths(1).AddDays(-1),
+            revision.FirstPayDay, revision.SecondPayDay);
         return FormattableString.Invariant(
             $"{revision.AppliesSocialSecurity}|{revision.AppliesIncomeTax}|{revision.OtherDeductionsMonthly:0.00}|{revision.Amount:0.00}|{revision.Currency}|{revision.Frequency}|{string.Join(",", dates.Select(d => d.Day))}");
     }
@@ -674,6 +688,7 @@ public class IncomeService : IIncomeResolver
         if (string.IsNullOrWhiteSpace(input.Name))
             throw new ArgumentException("El nombre es obligatorio.");
         ValidateValues(input.Amount, input.Currency, input.Frequency);
+        ValidatePayDays(input.Frequency, input.FirstPayDay, input.SecondPayDay);
         if (input.OtherDeductionsMonthly < 0)
             throw new ArgumentException("Los otros descuentos no pueden ser negativos.");
         if (input.EndDate is not null && input.EndDate < input.StartDate)
@@ -686,6 +701,13 @@ public class IncomeService : IIncomeResolver
             throw new ArgumentException("El monto debe ser mayor que cero.");
         if (!Enum.IsDefined(currency) || !Enum.IsDefined(frequency))
             throw new ArgumentException("La moneda o la frecuencia no son válidas.");
+    }
+
+    private static void ValidatePayDays(Frequency frequency, int first, int second)
+    {
+        // The first one stays under 28 so both payments fall on different dates even in February.
+        if (frequency == Frequency.Biweekly && (first < 1 || first > 27 || second <= first || second > 31))
+            throw new ArgumentException("El primer día de pago va del 1 al 27 y el segundo debe ser posterior, hasta el 31.");
     }
 
     private static void Validate(IncomeInput input)
@@ -820,6 +842,8 @@ public class IncomeService : IIncomeResolver
             AppliesSocialSecurity = shown.AppliesSocialSecurity,
             AppliesIncomeTax = shown.AppliesIncomeTax,
             OtherDeductionsMonthly = shown.OtherDeductionsMonthly,
+            FirstPayDay = shown.FirstPayDay,
+            SecondPayDay = shown.SecondPayDay,
             NetAmount = shown.Amount,
             StartDate = source.StartDate,
             EndDate = source.EndDate,
@@ -840,7 +864,8 @@ public class IncomeService : IIncomeResolver
         Note = r.Note,
         AppliesSocialSecurity = r.AppliesSocialSecurity,
         AppliesIncomeTax = r.AppliesIncomeTax,
-        OtherDeductionsMonthly = r.OtherDeductionsMonthly
+        OtherDeductionsMonthly = r.OtherDeductionsMonthly,
+        FirstPayDay = r.FirstPayDay, SecondPayDay = r.SecondPayDay
     };
 
     private static IncomeDto ToDto(Income i) => new()

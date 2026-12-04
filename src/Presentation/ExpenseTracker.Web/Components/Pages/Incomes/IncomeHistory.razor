@@ -81,6 +81,11 @@
                             </select>
                         </div>
                     </div>
+                    @if (frequency == Frequency.Biweekly)
+                    {
+                        <PayDayFields IdPrefix="correction" First="firstDay" FirstChanged="v => Change(() => firstDay = v)"
+                                      Second="secondDay" SecondChanged="v => Change(() => secondDay = v)" />
+                    }
                     <DeductionFields IdPrefix="correction" SocialSecurity="socialSecurity" SocialSecurityChanged="v => Change(() => socialSecurity = v)"
                                      IncomeTax="incomeTax" IncomeTaxChanged="v => Change(() => incomeTax = v)"
                                      Other="other" OtherChanged="v => Change(() => other = v)" />
@@ -142,6 +147,8 @@
     private bool socialSecurity;
     private bool incomeTax;
     private decimal other;
+    private int firstDay;
+    private int secondDay;
     private string? error;
     private PastImpactDto? preview;
 
@@ -167,6 +174,8 @@
         socialSecurity = first.AppliesSocialSecurity;
         incomeTax = first.AppliesIncomeTax;
         other = first.OtherDeductionsMonthly;
+        firstDay = first.FirstPayDay;
+        secondDay = first.SecondPayDay;
         note = null;
         error = null;
         preview = null;
@@ -198,6 +207,8 @@
             AppliesSocialSecurity = socialSecurity,
             AppliesIncomeTax = incomeTax,
             OtherDeductionsMonthly = other,
+            FirstPayDay = firstDay,
+            SecondPayDay = secondDay,
             Note = note
         };
     }

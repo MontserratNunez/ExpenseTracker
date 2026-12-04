@@ -80,6 +80,9 @@ public class ExpectedIncomeDto
 
     public int? DefaultAccountId { get; set; }
 
+    /// <summary>The source confirms it by itself when its date arrives.</summary>
+    public bool AutoConfirm { get; set; }
+
     /// <summary>Scheduled or ToConfirm.</summary>
     public OccurrenceState State { get; set; }
 }

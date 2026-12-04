@@ -45,8 +45,8 @@ public class IncomeSnapshot
             .Sum(s =>
             {
                 var revision = s.GetRevision(first)!;
-                return RecurrenceCalculator.ToMonthlyAmount(
-                    _converter.ToBase(Net(revision, first), revision.Currency, first), revision.Frequency);
+                return IncomeSchedule.ToMonthlyAmount(
+                    _converter.ToBase(MonthlyNet(revision, first), revision.Currency, first), revision.Frequency);
             });
     }
 
@@ -66,7 +66,8 @@ public class IncomeSnapshot
                 if (revision is null)
                     continue;
 
-                foreach (var date in RecurrenceCalculator.GetOccurrences(source.StartDate, revision.Frequency, source.EndDate, start, end))
+                foreach (var date in IncomeSchedule.GetOccurrences(source.StartDate, revision.Frequency, source.EndDate, start, end,
+                    revision.FirstPayDay, revision.SecondPayDay))
                 {
                     var net = Net(revision, month);
                     result.Add(new IncomeOccurrenceDto
@@ -87,17 +88,14 @@ public class IncomeSnapshot
     }
 
     /// <summary>
-    /// Deductions of a revision in a month, over its monthly gross in DOP. Null when nothing is withheld. A biweekly
-    /// salary is two payments a month for the payroll.
+    /// Deductions of a revision in a month, over its monthly gross in DOP. Null when nothing is withheld.
     /// </summary>
     public PayrollDeductionResult? Payroll(IncomeSourceRevision revision, DateOnly month)
     {
         if (!revision.AppliesSocialSecurity && !revision.AppliesIncomeTax && revision.OtherDeductionsMonthly == 0)
             return null;
 
-        var gross = revision.Frequency == Frequency.Biweekly
-            ? revision.Amount * 2m
-            : RecurrenceCalculator.ToMonthlyAmount(revision.Amount, revision.Frequency);
+        var gross = IncomeSchedule.ToMonthlyAmount(revision.Amount, revision.Frequency);
         if (revision.Currency != Currency.DOP)
             gross = Math.Round(_converter.ToBase(gross, revision.Currency, month) / _converter.ToBase(1m, Currency.DOP, month), 2, MidpointRounding.AwayFromZero);
 
@@ -108,21 +106,26 @@ public class IncomeSnapshot
     /// <summary>The share of the monthly figures that belongs to one payment, in the currency of the revision.</summary>
     private IncomeDeductionsInput? PerPayment(IncomeSourceRevision revision, DateOnly month)
     {
+        var payment = IncomeSchedule.PaymentAmount(revision.Amount, revision.Frequency);
         if (Payroll(revision, month) is not { GrossMonthly: > 0 } payroll)
             return null;
 
-        decimal Share(decimal value) => Math.Round(revision.Amount * value / payroll.GrossMonthly, 2, MidpointRounding.AwayFromZero);
+        decimal Share(decimal value) => Math.Round(payment * value / payroll.GrossMonthly, 2, MidpointRounding.AwayFromZero);
         var parts = new IncomeDeductionsInput
         {
-            Gross = revision.Amount, Sfs = Share(payroll.Sfs), Afp = Share(payroll.Afp), Isr = Share(payroll.Isr)
+            Gross = payment, Sfs = Share(payroll.Sfs), Afp = Share(payroll.Afp), Isr = Share(payroll.Isr)
         };
         // The rest goes here so the parts add up to the net exactly.
-        parts.Other = revision.Amount - parts.Sfs - parts.Afp - parts.Isr - Share(payroll.NetMonthly);
+        parts.Other = payment - parts.Sfs - parts.Afp - parts.Isr - Share(payroll.NetMonthly);
         return parts;
     }
 
     private decimal Net(IncomeSourceRevision revision, DateOnly month)
-        => PerPayment(revision, month)?.Net ?? revision.Amount;
+        => PerPayment(revision, month)?.Net ?? IncomeSchedule.PaymentAmount(revision.Amount, revision.Frequency);
+
+    /// <summary>What one frequency period brings: for a quincenal income, the two payments of the month.</summary>
+    private decimal MonthlyNet(IncomeSourceRevision revision, DateOnly month)
+        => revision.Frequency == Frequency.Biweekly ? Net(revision, month) * 2m : Net(revision, month);
 
     public IncomeBasesDto Bases(int year, int month) => new()
     {

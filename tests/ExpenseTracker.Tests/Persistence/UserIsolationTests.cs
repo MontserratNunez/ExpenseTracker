@@ -45,6 +45,10 @@ public class UserIsolationTests : IDisposable
         await new Repository<Account>(_factory).AddAsync(account);
         var repo = new IncomeSourceRepository(_factory);
         var source = new IncomeSource { Name = "Sueldo", StartDate = new DateOnly(2026, 1, 1) };
+        source.Revisions.Add(new IncomeSourceRevision
+        {
+            EffectiveFrom = new DateOnly(2026, 1, 1), Amount = 100m, Frequency = Frequency.Biweekly, FirstPayDay = 5, SecondPayDay = 20
+        });
         await repo.SaveAsync(source);
 
         source.DefaultAccountId = account.Id;
@@ -54,6 +58,8 @@ public class UserIsolationTests : IDisposable
         var saved = Assert.Single(await repo.GetAllWithRevisionsAsync());
         Assert.True(saved.AutoConfirm);
         Assert.Equal(account.Id, saved.DefaultAccountId);
+        Assert.Equal(5, saved.Revisions.Single().FirstPayDay);
+        Assert.Equal(20, saved.Revisions.Single().SecondPayDay);
     }
 
     [Fact]

@@ -83,14 +83,47 @@ public class IncomeServiceTests
     }
 
     [Fact]
-    public async Task MonthlyIncome_BiweeklyCountsTwiceOrThreeTimesDependingOnCalendar()
+    public async Task MonthlyIncome_QuincenalSplitsTheMonthInTwoPayments()
     {
         await _service.CreateSourceAsync(Source("Quincena", 1_000m, new DateOnly(2026, 1, 2), frequency: Frequency.Biweekly));
 
-        // Biweekly from Jan 2 lands on Jan 2/16/30, Feb 13/27, Mar 13/27...
-        Assert.Equal(3_000m, (await _service.GetMonthlyIncomeAsync(2026, 1)).Total);
-        Assert.Equal(2_000m, (await _service.GetMonthlyIncomeAsync(2026, 2)).Total);
-        Assert.Equal(3, (await _service.GetMonthlyIncomeAsync(2026, 1)).Lines.Single().Occurrences);
+        foreach (var month in new[] { 1, 2, 3 })
+        {
+            var income = await _service.GetMonthlyIncomeAsync(2026, month);
+            Assert.Equal(1_000m, income.Total);
+            Assert.Equal(2, income.Lines.Single().Occurrences);
+        }
+
+        // 15 and 30; February ends on the 28th.
+        Assert.Equal(new[] { 15, 28 }, (await _service.GetOccurrencesAsync(2026, 2)).Select(o => o.Date.Day));
+    }
+
+    [Fact]
+    public async Task QuincenalPayDays_AreChosenByTheUser()
+    {
+        var input = Source("Quincena", 1_000m, new DateOnly(2026, 1, 1), frequency: Frequency.Biweekly);
+        input.FirstPayDay = 10;
+        input.SecondPayDay = 25;
+        await _service.CreateSourceAsync(input);
+
+        var occurrences = await _service.GetOccurrencesAsync(2026, 3);
+
+        Assert.Equal(new[] { 10, 25 }, occurrences.Select(o => o.Date.Day));
+        Assert.All(occurrences, o => Assert.Equal(500m, o.Amount));
+    }
+
+    [Theory]
+    [InlineData(0, 15)]
+    [InlineData(28, 30)]
+    [InlineData(15, 15)]
+    [InlineData(15, 32)]
+    public async Task QuincenalPayDays_OutOfRange_Throw(int first, int second)
+    {
+        var input = Source("Quincena", 1_000m, new DateOnly(2026, 1, 1), frequency: Frequency.Biweekly);
+        input.FirstPayDay = first;
+        input.SecondPayDay = second;
+
+        await Assert.ThrowsAsync<ArgumentException>(() => _service.CreateSourceAsync(input));
     }
 
     [Fact]
@@ -188,11 +221,26 @@ public class IncomeServiceTests
     public async Task RecurringMonthlyTotal_UsesMonthlyEquivalent_OfCurrentSourcesOnly()
     {
         await _service.CreateSourceAsync(Source("Sueldo", 50_000m, new DateOnly(2026, 1, 1)));
-        await _service.CreateSourceAsync(Source("Quincena", 1_200m, new DateOnly(2026, 1, 2), frequency: Frequency.Biweekly)); // 2,600
+        await _service.CreateSourceAsync(Source("Quincena", 1_200m, new DateOnly(2026, 1, 2), frequency: Frequency.Biweekly)); // the month's amount
         await _service.CreateSourceAsync(Source("Terminado", 9_999m, new DateOnly(2025, 1, 1), new DateOnly(2026, 3, 1)));
         await _service.CreateSourceAsync(Source("Pausado", 9_999m, new DateOnly(2026, 1, 1), active: false));
 
-        Assert.Equal(52_600m, await _service.GetRecurringMonthlyTotalAsync());
+        Assert.Equal(51_200m, await _service.GetRecurringMonthlyTotalAsync());
+    }
+
+    [Fact]
+    public async Task Expected_SaysWhichOnesConfirmThemselves()
+    {
+        var input = Source("Sueldo", 100m, new DateOnly(2026, 11, 25));
+        input.DefaultAccountId = FakeAccounts.CashId;
+        input.AutoConfirm = true;
+        await _service.CreateSourceAsync(input);
+        await _service.CreateSourceAsync(Source("Manual", 100m, new DateOnly(2026, 11, 25)));
+
+        var expected = await _service.GetExpectedAsync(2026, 11);
+
+        Assert.True(expected.Single(e => e.Name == "Sueldo").AutoConfirm);
+        Assert.False(expected.Single(e => e.Name == "Manual").AutoConfirm);
     }
 
     [Fact]

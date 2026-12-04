@@ -15,6 +15,10 @@ public class IncomeSourceDto
     public bool AppliesIncomeTax { get; set; }
     public decimal OtherDeductionsMonthly { get; set; }
 
+    /// <summary>Quincenal only: the two days of the month it is paid.</summary>
+    public int FirstPayDay { get; set; } = 15;
+    public int SecondPayDay { get; set; } = 30;
+
     /// <summary>What is left of <see cref="Amount"/> after the deductions of this month, in the same currency.</summary>
     public decimal NetAmount { get; set; }
 
@@ -42,6 +46,10 @@ public class IncomeRevisionDto
     public bool AppliesSocialSecurity { get; set; }
     public bool AppliesIncomeTax { get; set; }
     public decimal OtherDeductionsMonthly { get; set; }
+
+    /// <summary>Quincenal only: the two days of the month it is paid.</summary>
+    public int FirstPayDay { get; set; } = 15;
+    public int SecondPayDay { get; set; } = 30;
 }
 
 public class IncomeOccurrenceDto
