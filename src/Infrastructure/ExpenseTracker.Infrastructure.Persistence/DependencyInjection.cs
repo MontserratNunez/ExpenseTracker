@@ -31,6 +31,7 @@ public static class DependencyInjection
         services.AddScoped<IUserDataSeeder, UserDataSeeder>();
         services.AddMemoryCache();
         services.AddScoped<IPayrollReferenceProvider, PayrollReferenceProvider>();
+        services.AddScoped<ICertificateReferenceProvider, CertificateReferenceProvider>();
 
         return services;
     }

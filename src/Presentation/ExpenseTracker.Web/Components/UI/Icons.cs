@@ -7,6 +7,9 @@ namespace ExpenseTracker.Web.Components.UI;
 public static class Icons
 {
     // Brand and navigation
+    public const string Certificate = "file-earmark-lock";
+    public const string InterestIn = "arrow-down-left";
+    public const string Liquidate = "box-arrow-right";
     public const string Logo = "wallet2";
     public const string Home = "house";
     public const string HomeActive = "house-fill";

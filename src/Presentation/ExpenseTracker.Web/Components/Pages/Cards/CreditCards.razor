@@ -149,7 +149,7 @@ else
     {
         baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
         cards = await CardService.ListAsync();
-        activeAccounts = (await AccountService.ListAsync()).Where(a => a.IsActive).ToList();
+        activeAccounts = (await AccountService.ListAsync()).Where(a => a.IsActive && a.AccountType != ExpenseTracker.Core.Domain.Enums.AccountType.Certificate).ToList();
 
         // The total needs rates; a missing one must not hide the cards.
         try

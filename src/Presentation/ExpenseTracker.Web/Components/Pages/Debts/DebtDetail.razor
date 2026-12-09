@@ -274,7 +274,7 @@ else if (detail is not null)
         }
 
         amortization = showAmortization ? await DebtService.GetAmortizationAsync(Id) : null;
-        var accounts = await AccountService.ListAsync();
+        var accounts = (await AccountService.ListAsync()).Where(a => a.AccountType != ExpenseTracker.Core.Domain.Enums.AccountType.Certificate).ToList();
         activeAccounts = accounts.Where(a => a.IsActive).ToList();
         allAccountNames = accounts.ToDictionary(a => a.Id, a => a.Name);
     }

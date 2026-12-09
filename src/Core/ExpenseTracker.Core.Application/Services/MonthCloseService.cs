@@ -22,6 +22,7 @@ public class MonthCloseService
     private readonly AccountBalanceService _balances;
     private readonly CreditCardService _cards;
     private readonly IDateProvider _dateProvider;
+    private readonly CertificateInterestService? _certificates;
 
     public MonthCloseService(
         IRepository<MonthClose> closes,
@@ -33,7 +34,8 @@ public class MonthCloseService
         NetWorthService netWorth,
         AccountBalanceService balances,
         CreditCardService cards,
-        IDateProvider dateProvider)
+        IDateProvider dateProvider,
+        CertificateInterestService? certificates = null)
     {
         _closes = closes;
         _snapshots = snapshots;
@@ -45,6 +47,7 @@ public class MonthCloseService
         _balances = balances;
         _cards = cards;
         _dateProvider = dateProvider;
+        _certificates = certificates;
     }
 
     /// <summary>The previous month, when it has something in it and is not closed yet.</summary>
@@ -69,6 +72,9 @@ public class MonthCloseService
             throw new InvalidOperationException("Solo se puede cerrar un mes que ya terminó.");
         if (await FindAsync(year, month) is not null)
             throw new InvalidOperationException("Ese mes ya está cerrado.");
+
+        if (_certificates is not null)
+            await _certificates.ProcessDueAsync();
 
         var pending = await CountPendingAsync(year, month);
         if (pending > 0)

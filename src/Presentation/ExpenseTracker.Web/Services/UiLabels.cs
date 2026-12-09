@@ -8,6 +8,35 @@ public static class UiLabels
 {
     private static readonly CultureInfo Culture = CreateCulture();
 
+    public static string InterestFrequencyName(InterestPaymentFrequency frequency) => frequency switch
+    {
+        InterestPaymentFrequency.Monthly => "Mensual",
+        InterestPaymentFrequency.Quarterly => "Trimestral",
+        InterestPaymentFrequency.SemiAnnual => "Semestral",
+        _ => "Al vencimiento"
+    };
+
+    public static string CertificateStatusName(CertificateStatus status) => status switch
+    {
+        CertificateStatus.Active => "Activo",
+        CertificateStatus.Matured => "Vencido",
+        CertificateStatus.Renewed => "Renovado",
+        CertificateStatus.Liquidated => "Liquidado",
+        _ => "Cancelado antes"
+    };
+
+    public static ExpenseTracker.Web.Components.UI.Badge.BadgeTone CertificateTone(CertificateStatus status) => status switch
+    {
+        CertificateStatus.Active => ExpenseTracker.Web.Components.UI.Badge.BadgeTone.Blue,
+        CertificateStatus.Matured => ExpenseTracker.Web.Components.UI.Badge.BadgeTone.Amber,
+        CertificateStatus.CancelledEarly => ExpenseTracker.Web.Components.UI.Badge.BadgeTone.Red,
+        _ => ExpenseTracker.Web.Components.UI.Badge.BadgeTone.Gray
+    };
+
+    public static string TermName(int months) => months % 12 == 0
+        ? months == 12 ? "1 año" : $"{months / 12} años"
+        : months == 1 ? "1 mes" : $"{months} meses";
+
     public static string FrequencyName(Frequency frequency) => frequency switch
     {
         Frequency.Weekly => "Semanal",

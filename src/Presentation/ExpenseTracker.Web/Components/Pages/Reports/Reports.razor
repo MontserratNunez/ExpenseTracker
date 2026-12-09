@@ -5,6 +5,7 @@
 @using ExpenseTracker.Core.Application.Services
 @using ExpenseTracker.Core.Domain.Enums
 @using ExpenseTracker.Web.Services
+@inject ExpenseTracker.Core.Application.Services.CertificateService CertificateService
 @inject ReportService ReportService
 @inject IncomeService IncomeService
 @inject MonthCloseService Closes
@@ -80,6 +81,11 @@ else if (data is not null)
                     ? $"El {percent:0.#}% de tus ingresos se fue en intereses y cargos."
                     : "Sin ingresos en el periodo para calcular el porcentaje.")
             </p>
+        }
+
+        @if (tab == Tab.Deductions && interestWithholding > 0)
+        {
+            <p>ISR retenido sobre intereses (pago único y definitivo): <strong><MoneyText Amount="interestWithholding" Currency="baseCurrency" /></strong></p>
         }
 
         @if (Table.Rows.Count == 0)
@@ -171,7 +177,7 @@ else if (data is not null)
 }
 
 @code {
-    private enum Tab { Spending = 1, Origin = 2, DebtCost = 3, Savings = 4, NetWorth = 5, Exchange = 6, Deductions = 7 }
+    private enum Tab { Spending = 1, Origin = 2, DebtCost = 3, Savings = 4, NetWorth = 5, Exchange = 6, Deductions = 7, Yields = 8 }
 
     private sealed class ReportTable
     {
@@ -193,7 +199,8 @@ else if (data is not null)
         (Tab.Savings, "Tasa de ahorro"),
         (Tab.NetWorth, "Patrimonio"),
         (Tab.Exchange, "Diferencias cambiarias"),
-        (Tab.Deductions, "Deducciones de ley")
+        (Tab.Deductions, "Deducciones de ley"),
+        (Tab.Yields, "Rendimientos")
     };
 
     private bool loading = true;
@@ -206,6 +213,8 @@ else if (data is not null)
     private CloseProposalDto? proposal;
     private List<MonthCloseDto> closes = new();
     private List<ExpenseTracker.Core.Application.DTOs.Incomes.MonthDeductionsDto> deductions = new();
+    private List<ExpenseTracker.Core.Application.DTOs.Certificates.CertificateYieldDto> yields = new();
+    private decimal interestWithholding;
 
     protected override async Task OnInitializedAsync()
     {
@@ -222,6 +231,8 @@ else if (data is not null)
             baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
             data = await ReportService.GetAsync(year, month == 0 ? null : month);
             deductions = await IncomeService.GetDeductionsByMonthAsync(year);
+            yields = await CertificateService.GetYieldsAsync(year);
+            interestWithholding = await IncomeService.GetInterestWithholdingAsync(year, month == 0 ? null : month);
             closes = await Closes.ListAsync();
             proposal = await Closes.GetProposalAsync();
         }
@@ -289,6 +300,13 @@ else if (data is not null)
                 Tab.Deductions => new(new() { "Mes", "Bruto", "SFS", "AFP", "ISR", "Otros", "Total descuentos" },
                     deductions.Where(r => (month == 0 || r.Month == month) && r.Total > 0)
                         .Select(r => new object?[] { $"{UiLabels.ShortMonthName(r.Month)} {r.Year}", r.Gross, r.Sfs, r.Afp, r.Isr, r.Other, r.Total }).ToList()),
+                Tab.Yields => new(new() { "Certificado", "Mes", "Bruto", "Retención", "Neto", "Neto anualizado" },
+                    yields.Where(r => month == 0 || r.Month == month)
+                        .Select(r => new object?[]
+                        {
+                            r.Name, $"{UiLabels.ShortMonthName(r.Month)} {year}", MoneyFormatter.Format(r.Gross, r.Currency),
+                            MoneyFormatter.Format(r.Withholding, r.Currency), MoneyFormatter.Format(r.Net, r.Currency), $"{r.AnnualizedNetReturn:0.00}%"
+                        }).ToList()),
                 _ => new(new() { "Pago", "Tarjeta", "Abonado", "Tasa de compra", "Tasa de pago", "Diferencia" },
                     d.ExchangeDifferences.Select(r => new object?[]
                     {

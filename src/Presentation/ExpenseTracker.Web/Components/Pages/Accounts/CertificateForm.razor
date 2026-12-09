@@ -1,0 +1,251 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.Certificates
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject CertificateService Certificates
+@inject IDateProvider DateProvider
+
+<SidePanel IsOpen="Visible" Title="Nuevo certificado" OnClose="OnCancel">
+    <ChildContent>
+        @if (Visible)
+        {
+            <EditForm Model="input">
+            <ErrorAlert Message="@error" />
+
+            <AppInput Label="Nombre" Placeholder="Certificado Banco X" @bind-Value="input.Name" />
+            <AppInput Label="Institución (opcional)" @bind-Value="input.Institution" />
+
+            <div class="form-grid">
+                <AppSelect TValue="Currency" Label="Moneda" @bind-Value="input.Currency" @bind-Value:after="CurrencyChanged">
+                    @foreach (var currency in Enum.GetValues<Currency>())
+                    {
+                        <option value="@currency">@currency</option>
+                    }
+                </AppSelect>
+                <AppNumber TValue="decimal" Label="Monto inicial" @bind-Value="input.InitialAmount" @bind-Value:after="RefreshAsync" />
+            </div>
+
+            <fieldset class="form-field">
+                <legend class="form-field__label">¿De dónde sale el dinero?</legend>
+                <label class="plan-check"><input type="radio" name="certificate-origin" checked="@fromAccount" @onchange="() => Change(() => fromAccount = true)" /> De una cuenta</label>
+                <label class="plan-check"><input type="radio" name="certificate-origin" checked="@(!fromAccount)" @onchange="() => Change(() => fromAccount = false)" /> Ya lo tenía</label>
+            </fieldset>
+            @if (fromAccount)
+            {
+                <AppSelect TValue="int?" Label="Cuenta de origen" @bind-Value="input.SourceAccountId">
+                    <option value="">Elige una cuenta</option>
+                    @foreach (var account in SameCurrency)
+                    {
+                        <option value="@account.Id">@account.Name</option>
+                    }
+                </AppSelect>
+            }
+
+            <div class="form-grid">
+                <AppDate TValue="DateOnly" Label="Fecha de apertura" @bind-Value="input.OpeningDate" @bind-Value:after="TermChanged" />
+                <AppNumber TValue="int" Label="Plazo" @bind-Value="term" @bind-Value:after="TermChanged" />
+                <AppSelect TValue="int" Label="Unidad" @bind-Value="unit" @bind-Value:after="TermChanged">
+                    <option value="12">Años</option>
+                    <option value="1">Meses</option>
+                </AppSelect>
+            </div>
+            <AppDate TValue="DateOnly?" Label="Fecha de vencimiento" Hint="Se calcula sola; cámbiala si tu banco dice otra."
+                     @bind-Value="Maturity" @bind-Value:after="RefreshAsync" />
+
+            <AppNumber TValue="decimal" Label="Tasa de interés anual (%)" @bind-Value="input.AnnualRate" @bind-Value:after="RefreshAsync" />
+            <p class="form-field__hint" data-testid="certificate-tae">
+                Tasa anual efectiva:
+                @if (preview is not null)
+                {
+                    <strong>@($"{preview.EffectiveRate:0.00} % = {input.AnnualRate:0.00} % × (1 − {preview.WithholdingRate * 100:0.##} % ISR)")</strong>
+                }
+                else
+                {
+                    <span>se calcula sola.</span>
+                }
+                Ejemplo: RD$ 100,000 al 10 % te dejan RD$ 9,000 netos al año (TAE 9 %).
+            </p>
+
+            <fieldset class="form-field">
+                <legend class="form-field__label">Forma de pago</legend>
+                <label class="plan-check"><input type="radio" name="certificate-payout" checked="@(input.PayoutMode == InterestPayoutMode.Reinvest)" @onchange="() => Change(() => input.PayoutMode = InterestPayoutMode.Reinvest)" /> Reinvertir en el certificado</label>
+                <label class="plan-check"><input type="radio" name="certificate-payout" checked="@(input.PayoutMode == InterestPayoutMode.PayToAccount)" @onchange="() => Change(() => input.PayoutMode = InterestPayoutMode.PayToAccount)" /> Pagar a una cuenta</label>
+            </fieldset>
+            @if (input.PayoutMode == InterestPayoutMode.PayToAccount)
+            {
+                <AppSelect TValue="int?" Label="Cuenta que recibe los intereses" @bind-Value="input.PayoutAccountId">
+                    <option value="">Elige una cuenta de banco</option>
+                    @foreach (var account in SameCurrency.Where(a => a.AccountType == AccountType.Bank))
+                    {
+                        <option value="@account.Id">@account.Name</option>
+                    }
+                </AppSelect>
+            }
+
+            <AppSelect TValue="InterestPaymentFrequency" Label="Frecuencia de pago" @bind-Value="input.PaymentFrequency" @bind-Value:after="RefreshAsync">
+                @foreach (var frequency in Enum.GetValues<InterestPaymentFrequency>())
+                {
+                    <option value="@frequency">@UiLabels.InterestFrequencyName(frequency)</option>
+                }
+            </AppSelect>
+
+            <details class="form-field">
+                <summary>Opciones avanzadas</summary>
+                <AppSelect TValue="DayCountBasis" Label="Base de cálculo" @bind-Value="input.DayCountBasis" @bind-Value:after="RefreshAsync">
+                    <option value="@DayCountBasis.Actual360">Actual/360</option>
+                    <option value="@DayCountBasis.Actual365">Actual/365</option>
+                </AppSelect>
+                <AppToggle Label="Mover los pagos al día hábil siguiente" @bind-Value="input.AdjustToBusinessDay" @bind-Value:after="RefreshAsync" />
+                <AppToggle Label="Aplica retención de ISR" @bind-Value="input.WithholdingApplies" @bind-Value:after="RefreshAsync" />
+                <AppToggle Label="El banco lo renueva solo al vencer" @bind-Value="input.AutoRenew" />
+                <AppNumber TValue="decimal?" Label="TAE del banco, si la define distinto (%)" @bind-Value="input.BankEffectiveAnnualRate" />
+            </details>
+
+            @if (!fromAccount && preview is { PastPayments: > 0 })
+            {
+                <fieldset class="form-field">
+                    <legend class="form-field__label">Ya pasaron @preview.PastPayments pagos</legend>
+                    <label class="plan-check"><input type="radio" name="certificate-history" checked="@input.GenerateHistory" @onchange="() => SetHistory(true)" /> Generar historial desde la apertura</label>
+                    <label class="plan-check"><input type="radio" name="certificate-history" checked="@(!input.GenerateHistory)" @onchange="() => SetHistory(false)" /> Empezar desde hoy</label>
+                </fieldset>
+                @if (!input.GenerateHistory)
+                {
+                    <div class="form-grid">
+                        <AppNumber TValue="decimal" Label="Saldo actual" @bind-Value="input.CurrentBalance" />
+                        <AppNumber TValue="decimal" Label="Interés ganado hasta hoy" @bind-Value="input.InterestEarned" />
+                    </div>
+                }
+            }
+
+            @if (preview?.FirstPayment is { } first)
+            {
+                <InlineAlert Tone="InlineAlert.AlertTone.Info" Class="mb-0">
+                    Ganarás ~<MoneyText Amount="preview.NetAtMaturity" Currency="input.Currency" /> netos al vencer
+                    (saldo final <MoneyText Amount="preview.FinalBalance" Currency="input.Currency" />).
+                    Primer pago el @UiLabels.ShortDate(first) @first.Year.
+                </InlineAlert>
+            }
+            </EditForm>
+        }
+    </ChildContent>
+    <Footer>
+        <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="() => OnCancel.InvokeAsync()">Cancelar</AppButton>
+        <AppButton OnClick="SaveAsync">Crear certificado</AppButton>
+    </Footer>
+</SidePanel>
+
+@code {
+    [Parameter]
+    public bool Visible { get; set; }
+
+    [Parameter]
+    public List<AccountDto> Accounts { get; set; } = new();
+
+    [Parameter]
+    public EventCallback<string> OnSaved { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private CertificateInput input = new();
+    private CertificatePreviewDto? preview;
+    private bool fromAccount = true;
+    private bool historyChosen;
+    private int term = 1;
+    private int unit = 12;
+    private string? error;
+    private bool wasVisible;
+
+    private IEnumerable<AccountDto> SameCurrency
+        => Accounts.Where(a => a.IsActive && a.AccountType != AccountType.Certificate && a.Currency == input.Currency);
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && !wasVisible)
+        {
+            input = new CertificateInput { OpeningDate = DateProvider.Today };
+            preview = null;
+            error = null;
+            fromAccount = true;
+            historyChosen = false;
+            term = 1;
+            unit = 12;
+        }
+
+        wasVisible = Visible;
+    }
+
+    private void SetHistory(bool value)
+    {
+        historyChosen = true;
+        input.GenerateHistory = value;
+    }
+
+    // The suggested date shows until the user writes another one.
+    private DateOnly? Maturity
+    {
+        get => input.MaturityDate ?? preview?.MaturityDate;
+        set => input.MaturityDate = value;
+    }
+
+    private Task CurrencyChanged()
+    {
+        input.SourceAccountId = null;
+        input.PayoutAccountId = null;
+        return RefreshAsync();
+    }
+
+    private Task TermChanged()
+    {
+        input.MaturityDate = null;
+        return RefreshAsync();
+    }
+
+    private Task RefreshAsync() => Change(() => { });
+
+    private async Task Change(Action change)
+    {
+        change();
+        error = null;
+        input.TermMonths = term * unit;
+        try
+        {
+            preview = await Certificates.PreviewAsync(input);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            preview = null;
+            error = ex.Message;
+        }
+
+        // With many past payments, starting from today is the default.
+        if (!historyChosen)
+            input.GenerateHistory = preview is null || preview.PastPayments <= 24;
+    }
+
+    private async Task SaveAsync()
+    {
+        error = null;
+        input.TermMonths = term * unit;
+        if (fromAccount && input.SourceAccountId is null)
+        {
+            error = "Elige la cuenta de donde sale el dinero.";
+            return;
+        }
+
+        if (!fromAccount)
+            input.SourceAccountId = null;
+
+        try
+        {
+            await Certificates.CreateAsync(input);
+            await OnSaved.InvokeAsync("Certificado creado.");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

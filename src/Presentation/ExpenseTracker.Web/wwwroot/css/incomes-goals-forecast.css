@@ -235,3 +235,14 @@
 .payroll__net { border-top: 1px solid currentColor; padding-top: var(--space-1); font-weight: 600; }
 .payroll-preview { margin-bottom: var(--space-4); }
 .payroll-year { padding: var(--space-5); margin-bottom: var(--space-4); }
+
+/* Certificates */
+.certificate-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .75rem 1.5rem; margin: 1rem 0 1.5rem; }
+.certificate-facts dt { font-weight: 400; opacity: .7; font-size: .875rem; }
+.certificate-facts dd { margin: 0; font-weight: 600; }
+.certificate-facts small { display: block; font-weight: 400; opacity: .7; }
+.certificate-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.certificate-tab { background: none; border: 0; border-bottom: 2px solid transparent; color: inherit; padding: .5rem .75rem; }
+.certificate-tab--active { border-bottom-color: currentColor; font-weight: 600; }
+.certificate-next td { font-weight: 700; }
+.bar-chart__dot { fill: currentColor; }

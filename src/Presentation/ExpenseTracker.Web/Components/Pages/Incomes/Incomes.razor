@@ -377,7 +377,7 @@ else
     private async Task LoadAsync()
     {
         baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
-        allAccounts = await AccountService.ListAsync();
+        allAccounts = (await AccountService.ListAsync()).Where(a => a.AccountType != ExpenseTracker.Core.Domain.Enums.AccountType.Certificate).ToList();
         activeAccounts = allAccounts.Where(a => a.IsActive).ToList();
         sources = await IncomeService.ListSourcesAsync();
         incomes = await IncomeService.ListAsync(year, month);

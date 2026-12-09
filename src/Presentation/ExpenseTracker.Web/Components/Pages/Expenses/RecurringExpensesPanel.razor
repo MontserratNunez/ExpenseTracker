@@ -125,7 +125,7 @@
     private async Task LoadAsync()
     {
         categories = await CategoryService.ListAsync();
-        accounts = (await AccountService.ListAsync()).Where(a => a.IsActive).ToList();
+        accounts = (await AccountService.ListAsync()).Where(a => a.IsActive && a.AccountType != ExpenseTracker.Core.Domain.Enums.AccountType.Certificate).ToList();
         templates = await RecurringService.ListAsync();
     }
 

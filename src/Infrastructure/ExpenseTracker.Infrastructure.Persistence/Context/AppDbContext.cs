@@ -40,6 +40,9 @@ public class AppDbContext : DbContext
     public DbSet<CreditCardPayment> CreditCardPayments => Set<CreditCardPayment>();
     public DbSet<MonthClose> MonthCloses => Set<MonthClose>();
     public DbSet<AccountMonthBalance> AccountMonthBalances => Set<AccountMonthBalance>();
+    public DbSet<Certificate> Certificates => Set<Certificate>();
+    public DbSet<CertificateRate> CertificateRates => Set<CertificateRate>();
+    public DbSet<CertificateInterestPayment> CertificateInterestPayments => Set<CertificateInterestPayment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

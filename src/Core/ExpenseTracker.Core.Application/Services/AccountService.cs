@@ -219,6 +219,8 @@ public class AccountService
 
     public async Task<AccountDto> CreateAsync(AccountInput input)
     {
+        if (input.AccountType == AccountType.Certificate)
+            throw new InvalidOperationException("Los certificados se crean con «Nuevo certificado».");
         var name = await ValidateNameAsync(input.Name, null);
         if (!Enum.IsDefined(input.AccountType) || !Enum.IsDefined(input.Purpose) || !Enum.IsDefined(input.Currency))
             throw new ArgumentException("El tipo, el uso o la moneda no son válidos.");
@@ -271,6 +273,9 @@ public class AccountService
         var entity = await _accounts.GetByIdAsync(id) ?? throw new InvalidOperationException("La cuenta no existe.");
         if ((await GetByIdAsync(id))!.HasMovements)
             throw new InvalidOperationException("La cuenta tiene movimientos y no se puede eliminar. Desactívala para conservar su historial.");
+
+        if (entity.AccountType == AccountType.Certificate)
+            throw new InvalidOperationException("Un certificado se elimina desde su detalle.");
 
         await _accounts.DeleteAsync(entity);
     }

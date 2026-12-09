@@ -18,10 +18,22 @@
             var x = Left + i * Step + (Step - BarWidth) / 2;
             var height = Math.Max(0m, Y(0) - Y(bar.Value));
             <g class="bar-chart__bar">
-                <rect x="@Num(x)" y="@Num(Y(bar.Value))" width="@Num(BarWidth)" height="@Num(height)" rx="3"></rect>
+                @if (!LineOnly)
+                {
+                    <rect x="@Num(x)" y="@Num(Y(bar.Value))" width="@Num(BarWidth)" height="@Num(height)" rx="3"></rect>
+                }
+                else
+                {
+                    <circle class="bar-chart__dot" cx="@Num(x + BarWidth / 2)" cy="@Num(Y(bar.Value))" r="3"></circle>
+                }
                 <title>@Tooltip(i)</title>
             </g>
             @SvgText("bar-chart__label", x + BarWidth / 2, H - 8, "middle", bar.Label)
+        }
+
+        @if (LineOnly && Bars.Count > 1)
+        {
+            <polyline class="bar-chart__line" points="@string.Join(" ", Bars.Select((b, i) => $"{Num(Left + i * Step + Step / 2)},{Num(Y(b.Value))}"))" fill="none"></polyline>
         }
 
         @if (HasLine)
@@ -50,7 +62,12 @@
                 <tr>
                     <th scope="row">@Bars[i].Label</th>
                     <td>@MoneyFormatter.Format(Bars[i].Value, Currency)</td>
-                    @if (HasLine)
+                    @if (LineOnly && Bars.Count > 1)
+        {
+            <polyline class="bar-chart__line" points="@string.Join(" ", Bars.Select((b, i) => $"{Num(Left + i * Step + Step / 2)},{Num(Y(b.Value))}"))" fill="none"></polyline>
+        }
+
+        @if (HasLine)
                     {
                         <td>@MoneyFormatter.Format(Line![i], Currency)</td>
                     }
@@ -72,6 +89,10 @@
 
     [Parameter, EditorRequired]
     public List<BarPoint> Bars { get; set; } = new();
+
+    /// <summary>Draws the values as a line instead of bars.</summary>
+    [Parameter]
+    public bool LineOnly { get; set; }
 
     /// <summary>Optional dashed line with one value per bar.</summary>
     [Parameter]

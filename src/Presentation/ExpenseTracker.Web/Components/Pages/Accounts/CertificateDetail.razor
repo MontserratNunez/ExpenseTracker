@@ -1,0 +1,490 @@
+@using ExpenseTracker.Core.Application.DTOs.Accounts
+@using ExpenseTracker.Core.Application.DTOs.Certificates
+@using ExpenseTracker.Core.Application.Interfaces
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Core.Domain.Enums
+@using ExpenseTracker.Web.Services
+@inject CertificateService Certificates
+@inject CertificateInterestService Interest
+@inject AccountService AccountService
+@inject ClosedMonthGuard ClosedMonths
+@inject IDateProvider DateProvider
+@inject NavigationManager Navigation
+
+<ErrorAlert @bind-Message="error" />
+<SuccessToast Message="@message" />
+
+@if (certificate is { } c)
+{
+    <PageHeader Title="@c.Name" Subtitle="@c.Institution">
+        <Actions>
+            @if (c.Status == CertificateStatus.Matured)
+            {
+                <AppButton Icon="@Icons.Recurring" OnClick="() => Open(Dialog.Renew)">Renovar</AppButton>
+                <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Liquidate" OnClick="() => Open(Dialog.Liquidate)">Retirar a una cuenta</AppButton>
+            }
+            @if (c.Status == CertificateStatus.Active)
+            {
+                <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Fee" OnClick="() => Open(Dialog.Rate)">Cambiar tasa</AppButton>
+            }
+            @if (c.Status is CertificateStatus.Active or CertificateStatus.Matured)
+            {
+                <DropdownMenu AriaLabel="Acciones del certificado" Items="Menu(c)" />
+            }
+        </Actions>
+    </PageHeader>
+    <div class="debt-badges">
+        <Badge Tone="UiLabels.CertificateTone(c.Status)" Icon="@Icons.Certificate">@UiLabels.CertificateStatusName(c.Status)</Badge>
+        <Badge Tone="Badge.BadgeTone.Green" Icon="@Icons.EmptyGoals">Ahorro</Badge>
+    </div>
+
+    @if (c.RateNeedsConfirmation)
+    {
+        <InlineAlert Tone="InlineAlert.AlertTone.Warning" Class="mb-4">
+            Se renovó con la tasa anterior (@($"{c.AnnualRate:0.00}") %). Confirma la tasa nueva del banco con «Cambiar tasa».
+        </InlineAlert>
+    }
+    @if (c.Status == CertificateStatus.Matured)
+    {
+        <InlineAlert Tone="InlineAlert.AlertTone.Warning" Class="mb-4">Venció el @Day(c.MaturityDate). ¿Renuevas o retiras?</InlineAlert>
+    }
+
+    <dl class="certificate-facts">
+        <div><dt>Interés generado</dt><dd><MoneyText Amount="c.AccruedGross" Currency="c.Currency" /> <small>neto estimado <MoneyText Amount="c.AccruedNet" Currency="c.Currency" /></small></dd></div>
+        <div><dt>Interés total ganado</dt><dd><MoneyText Amount="c.EarnedGross" Currency="c.Currency" /> <small>retenido <MoneyText Amount="c.EarnedWithholding" Currency="c.Currency" /> · neto <MoneyText Amount="c.EarnedNet" Currency="c.Currency" /></small></dd></div>
+        <div><dt>Próximo pago</dt><dd>@if (c.NextPaymentDate is { } next) { @Day(next) <small>~<MoneyText Amount="c.NextPaymentGross" Currency="c.Currency" /></small> } else { <text>—</text> }</dd></div>
+        <div><dt>Fecha de apertura</dt><dd>@Day(c.OpeningDate)</dd></div>
+        <div><dt>Fecha de vencimiento</dt><dd>@Day(c.MaturityDate) @if (c.DaysToMaturity > 0) { <small>en @c.DaysToMaturity días</small> }</dd></div>
+        <div><dt>Plazo</dt><dd>@UiLabels.TermName(c.TermMonths)</dd></div>
+        <div><dt>Monto inicial</dt><dd><MoneyText Amount="c.InitialAmount" Currency="c.Currency" /></dd></div>
+        <div><dt>Saldo actual</dt><dd><MoneyText Amount="c.Balance" Currency="c.Currency" /></dd></div>
+        <div><dt>Tasa de interés anual</dt><dd>@($"{c.AnnualRate:0.00} %") <small>variable</small></dd></div>
+        <div>
+            <dt>Tasa anual efectiva</dt>
+            <dd>
+                @if (c.BankEffectiveAnnualRate is { } bank)
+                {
+                    @($"{bank:0.00} %") <small>del banco · calculada @($"{c.EffectiveRate:0.00} %")</small>
+                }
+                else
+                {
+                    @($"{c.EffectiveRate:0.00} %") <small>@($"{c.AnnualRate:0.00} % × (1 − {c.WithholdingRate * 100:0.##} % ISR DGII)")</small>
+                }
+            </dd>
+        </div>
+        <div><dt>Forma de pago</dt><dd>@(c.PayoutMode == InterestPayoutMode.Reinvest ? "Reinvertir en mi certificado" : $"Pagar a {c.PayoutAccountName}")</dd></div>
+        <div><dt>Frecuencia · Base</dt><dd>@UiLabels.InterestFrequencyName(c.PaymentFrequency) · @(c.DayCountBasis == DayCountBasis.Actual360 ? "Actual/360" : "Actual/365")</dd></div>
+        <div><dt>Estado</dt><dd>@UiLabels.CertificateStatusName(c.Status)</dd></div>
+        @if (c.Status == CertificateStatus.Active)
+        {
+            <div><dt>Rendimiento al vencer</dt><dd><MoneyText Amount="c.ProjectedNet" Currency="c.Currency" /> <small>neto anualizado @($"{c.AnnualizedNetReturn:0.00} %")</small></dd></div>
+        }
+    </dl>
+
+    <div class="certificate-tabs" role="tablist">
+        @foreach (var (value, label) in Tabs)
+        {
+            <button type="button" role="tab" class="certificate-tab @(tab == value ? "certificate-tab--active" : null)"
+                    aria-selected="@(tab == value ? "true" : "false")" @onclick="() => tab = value">@label</button>
+        }
+    </div>
+
+    @if (tab == Tab.Payments)
+    {
+        if (c.Payments.Count == 0)
+        {
+            <p class="text-muted">Todavía no hay pagos de intereses.</p>
+        }
+        else
+        {
+            <div class="amort report__table" tabindex="0" role="region" aria-label="Pagos de intereses">
+                <table class="amort__table">
+                    <thead>
+                        <tr><th scope="col">Fecha</th><th scope="col" class="num">Días</th><th scope="col" class="num">Saldo base</th><th scope="col" class="num">Bruto</th><th scope="col" class="num">Retención</th><th scope="col" class="num">Neto</th><th scope="col">Destino</th><th scope="col"></th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in c.Payments)
+                        {
+                            var p = item;
+                            <tr>
+                                <td>@Day(p.PaymentDate)</td>
+                                <td class="num">@p.Days</td>
+                                <td class="num"><MoneyText Amount="p.PrincipalBase" Currency="c.Currency" /></td>
+                                <td class="num"><MoneyText Amount="p.Gross" Currency="c.Currency" /></td>
+                                <td class="num"><MoneyText Amount="p.Withholding" Currency="c.Currency" /></td>
+                                <td class="num"><MoneyText Amount="p.Net" Currency="c.Currency" /></td>
+                                <td>@(p.PayoutMode == InterestPayoutMode.Reinvest ? "Reinvertido" : "A cuenta")@(p.IsAdjusted ? " · ajustado" : "")</td>
+                                <td>
+                                    @if (c.Status is CertificateStatus.Active or CertificateStatus.Matured)
+                                    {
+                                        <AppButton Size="AppButton.ButtonSize.Sm" Variant="AppButton.ButtonVariant.Ghost" Icon="@Icons.Edit"
+                                                   AriaLabel="@($"Ajustar el pago del {p.PaymentDate:d}")" OnClick="() => StartAdjust(p)">Ajustar</AppButton>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+    else if (tab == Tab.Projection)
+    {
+        if (c.Projection.Count == 0)
+        {
+            <p class="text-muted">No quedan pagos por proyectar.</p>
+        }
+        else
+        {
+            <BarChart LineOnly="true" Currency="c.Currency" BarsName="Saldo" Description="Saldo proyectado del certificado"
+                      Bars="@(c.Projection.Select(p => new BarChart.BarPoint { Label = UiLabels.ShortMonthName(p.PaymentDate.Month), Value = p.NewPrincipal }).ToList())" />
+            <div class="amort report__table" tabindex="0" role="region" aria-label="Proyección">
+                <table class="amort__table">
+                    <thead>
+                        <tr><th scope="col">Fecha de pago</th><th scope="col" class="num">Días</th><th scope="col" class="num">Saldo base</th><th scope="col" class="num">Bruto</th><th scope="col" class="num">Retención</th><th scope="col" class="num">Neto</th><th scope="col" class="num">Saldo nuevo</th></tr>
+                    </thead>
+                    <tbody>
+                        @for (var i = 0; i < c.Projection.Count; i++)
+                        {
+                            var p = c.Projection[i];
+                            <tr class="@(i == 0 ? "certificate-next" : null)">
+                                <td>@Day(p.PaymentDate)</td>
+                                <td class="num">@p.Days</td>
+                                <td class="num"><MoneyText Amount="p.PrincipalBase" Currency="c.Currency" /></td>
+                                <td class="num"><MoneyText Amount="p.Gross" Currency="c.Currency" /></td>
+                                <td class="num"><MoneyText Amount="p.Withholding" Currency="c.Currency" /></td>
+                                <td class="num"><MoneyText Amount="p.Net" Currency="c.Currency" /></td>
+                                <td class="num"><MoneyText Amount="p.NewPrincipal" Currency="c.Currency" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            <th scope="row" colspan="3">Total por cobrar</th>
+                            <td class="num"><MoneyText Amount="c.Projection.Sum(p => p.Gross)" Currency="c.Currency" /></td>
+                            <td class="num"><MoneyText Amount="c.Projection.Sum(p => p.Withholding)" Currency="c.Currency" /></td>
+                            <td class="num"><MoneyText Amount="c.Projection.Sum(p => p.Net)" Currency="c.Currency" /></td>
+                            <td class="num"><MoneyText Amount="c.ProjectedBalance" Currency="c.Currency" /></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        }
+    }
+    else
+    {
+        <h3>Tasas de este plazo</h3>
+        <ul class="income-history">
+            @foreach (var rate in c.Rates)
+            {
+                <li>
+                    <span>Desde @Day(rate.EffectiveFrom)</span>
+                    <strong>@($"{rate.AnnualRate:0.00} %")</strong>
+                    <span class="text-muted">TAE @($"{rate.EffectiveRate:0.00} %") @rate.Note</span>
+                </li>
+            }
+        </ul>
+        <h3>Plazos anteriores</h3>
+        @if (c.PreviousTerms.Count == 0)
+        {
+            <p class="text-muted">Este es el primer plazo.</p>
+        }
+        else
+        {
+            <ul class="income-history">
+                @foreach (var previous in c.PreviousTerms)
+                {
+                    <li>
+                        <span>@Day(previous.OpeningDate) a @Day(previous.MaturityDate)</span>
+                        <strong><MoneyText Amount="previous.InitialAmount" Currency="c.Currency" /></strong>
+                        <span class="text-muted">interés <MoneyText Amount="previous.Gross" Currency="c.Currency" /> · @UiLabels.CertificateStatusName(previous.Status)</span>
+                    </li>
+                }
+            </ul>
+        }
+    }
+
+    <AppModal IsOpen="@(dialog != Dialog.None)" Title="@DialogTitle" OnClose="Close">
+        <ChildContent>
+            <EditForm Model="this">
+            <ErrorAlert Message="@dialogError" />
+            @switch (dialog)
+            {
+                case Dialog.Edit:
+                    <AppInput Label="Nombre" @bind-Value="edit.Name" />
+                    <AppInput Label="Institución" @bind-Value="edit.Institution" />
+                    <AppDate TValue="DateOnly" Label="Fecha de vencimiento" @bind-Value="edit.MaturityDate" />
+                    <AppNumber TValue="decimal?" Label="TAE del banco, si la define distinto (%)" @bind-Value="edit.BankEffectiveAnnualRate" />
+                    <AppToggle Label="El banco lo renueva solo al vencer" @bind-Value="edit.AutoRenew" />
+                    break;
+                case Dialog.Rate:
+                    <AppNumber TValue="decimal" Label="Tasa nueva (%)" @bind-Value="rate" @bind-Value:after="ForgetPreview" />
+                    <AppDate TValue="DateOnly" Label="Aplica desde" @bind-Value="date" @bind-Value:after="ForgetPreview" />
+                    <AppInput Label="Nota (opcional)" @bind-Value="note" />
+                    @if (ratePreview is { } effect)
+                    {
+                        <InlineAlert Tone="InlineAlert.AlertTone.Info" Class="mb-0">
+                            Tu próximo pago pasa de ~<MoneyText Amount="effect.NextGrossBefore" Currency="c.Currency" /> a
+                            ~<MoneyText Amount="effect.NextGrossAfter" Currency="c.Currency" /> y la TAE de
+                            @($"{effect.EffectiveBefore:0.00} % a {effect.EffectiveAfter:0.00} % (tasa nueva {rate:0.00} %).")
+                        </InlineAlert>
+                    }
+                    break;
+                case Dialog.Payout:
+                    <AppSelect TValue="InterestPayoutMode" Label="Desde el próximo pago" @bind-Value="payoutMode">
+                        <option value="@InterestPayoutMode.Reinvest">Reinvertir en el certificado</option>
+                        <option value="@InterestPayoutMode.PayToAccount">Pagar a una cuenta</option>
+                    </AppSelect>
+                    @if (payoutMode == InterestPayoutMode.PayToAccount)
+                    {
+                        <AppSelect TValue="int?" Label="Cuenta de banco" @bind-Value="accountId">
+                            <option value="">Elige una cuenta</option>
+                            @foreach (var account in targets.Where(a => a.AccountType == AccountType.Bank))
+                            {
+                                <option value="@account.Id">@account.Name</option>
+                            }
+                        </AppSelect>
+                    }
+                    break;
+                case Dialog.Renew:
+                    <p>El plazo nuevo empieza el @Day(c.MaturityDate) con <MoneyText Amount="c.ProjectedBalance" Currency="c.Currency" />.</p>
+                    <AppNumber TValue="int" Label="Plazo (meses)" @bind-Value="months" />
+                    <AppNumber TValue="decimal" Label="Tasa anual del plazo nuevo (%)" @bind-Value="rate" />
+                    break;
+                case Dialog.Liquidate:
+                case Dialog.Cancel:
+                    <AppDate TValue="DateOnly" Label="Fecha" @bind-Value="date" />
+                    @if (dialog == Dialog.Cancel)
+                    {
+                        <AppNumber TValue="decimal" Label="Interés pagado al cancelar (bruto)" @bind-Value="interestPaid" />
+                        <AppNumber TValue="decimal" Label="Penalidad" @bind-Value="penalty" />
+                    }
+                    <AppSelect TValue="int?" Label="Cuenta que recibe el dinero" @bind-Value="accountId">
+                        <option value="">Elige una cuenta</option>
+                        @foreach (var account in targets)
+                        {
+                            <option value="@account.Id">@account.Name</option>
+                        }
+                    </AppSelect>
+                    break;
+                case Dialog.Adjust:
+                    <p class="form-field__hint">Escribe lo que muestra tu banco. Los pagos siguientes se recalculan.</p>
+                    <AppNumber TValue="decimal" Label="Interés bruto" @bind-Value="gross" />
+                    <AppNumber TValue="decimal" Label="Retención" @bind-Value="withholding" />
+                    break;
+            }
+            </EditForm>
+        </ChildContent>
+        <Footer>
+            <AppButton Variant="AppButton.ButtonVariant.Ghost" OnClick="Close">Cancelar</AppButton>
+            @if (dialog == Dialog.Rate && ratePreview is null)
+            {
+                <AppButton OnClick="PreviewRateAsync">Ver efecto</AppButton>
+            }
+            else
+            {
+                <AppButton OnClick="SaveAsync">Guardar</AppButton>
+            }
+        </Footer>
+    </AppModal>
+
+    <ConfirmDialog @bind-Visible="confirmDelete" Title="Eliminar certificado" Message="@($"¿Eliminar «{c.Name}»? Se deshace su apertura.")"
+                   ConfirmText="Eliminar" OnConfirm="DeleteAsync" />
+}
+
+@code {
+    private enum Tab { Payments, Projection, History }
+
+    private enum Dialog { None, Edit, Rate, Payout, Renew, Liquidate, Cancel, Adjust }
+
+    private static readonly (Tab Value, string Label)[] Tabs =
+    {
+        (Tab.Payments, "Pagos"), (Tab.Projection, "Proyección"), (Tab.History, "Historial de plazos y tasas")
+    };
+
+    [Parameter]
+    public int AccountId { get; set; }
+
+    /// <summary>Raised after a change, so the page reloads the movements.</summary>
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private CertificateDto? certificate;
+    private List<AccountDto> targets = new();
+    private Tab tab = Tab.Payments;
+    private Dialog dialog;
+    private string? error;
+    private string? message;
+    private string? dialogError;
+    private bool confirmDelete;
+
+    private CertificateEditInput edit = new();
+    private RateChangePreviewDto? ratePreview;
+    private InterestPayoutMode payoutMode;
+    private int? accountId;
+    private int months;
+    private decimal rate;
+    private DateOnly date;
+    private string? note;
+    private decimal interestPaid;
+    private decimal penalty;
+    private decimal gross;
+    private decimal withholding;
+    private CertificatePaymentDto? adjusting;
+
+    private string DialogTitle => dialog switch
+    {
+        Dialog.Edit => "Editar certificado",
+        Dialog.Rate => "Cambiar tasa",
+        Dialog.Payout => "Cambiar forma de pago",
+        Dialog.Renew => "Renovar",
+        Dialog.Liquidate => "Retirar a una cuenta",
+        Dialog.Cancel => "Cancelar antes del vencimiento",
+        Dialog.Adjust => "Ajustar pago al banco",
+        _ => string.Empty
+    };
+
+    protected override Task OnParametersSetAsync()
+        => certificate?.AccountId == AccountId ? Task.CompletedTask : LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            await Interest.ProcessDueAsync();
+            certificate = await Certificates.GetByAccountAsync(AccountId);
+            targets = (await AccountService.ListAsync())
+                .Where(a => a.IsActive && a.AccountType != AccountType.Certificate && a.Currency == certificate?.Currency)
+                .ToList();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private static string Day(DateOnly value) => $"{UiLabels.ShortDate(value)} {value.Year}";
+
+    private IReadOnlyList<DropdownMenuItem> Menu(CertificateDto c)
+    {
+        var items = new List<DropdownMenuItem>
+        {
+            new("Editar", Icons.Edit, EventCallback.Factory.Create(this, () => Open(Dialog.Edit)))
+        };
+        if (c.Status == CertificateStatus.Active)
+        {
+            items.Add(new("Cambiar forma de pago", Icons.Transfer, EventCallback.Factory.Create(this, () => Open(Dialog.Payout))));
+            items.Add(new("Cancelar antes", Icons.Liquidate, EventCallback.Factory.Create(this, () => Open(Dialog.Cancel)), danger: true));
+        }
+
+        items.Add(new("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => confirmDelete = true), danger: true, disabled: !c.CanDelete));
+        return items;
+    }
+
+    private void Open(Dialog value)
+    {
+        var c = certificate!;
+        dialog = value;
+        dialogError = null;
+        message = null;
+        ratePreview = null;
+        note = null;
+        edit = new CertificateEditInput
+        {
+            Name = c.Name, Institution = c.Institution, MaturityDate = c.MaturityDate, AutoRenew = c.AutoRenew,
+            BankEffectiveAnnualRate = c.BankEffectiveAnnualRate
+        };
+        payoutMode = c.PayoutMode;
+        accountId = c.PayoutAccountId;
+        months = c.TermMonths;
+        rate = value == Dialog.Renew ? 0m : c.AnnualRate;
+        date = value == Dialog.Liquidate && c.MaturityDate > DateProvider.Today ? c.MaturityDate : DateProvider.Today;
+        interestPaid = 0m;
+        penalty = 0m;
+    }
+
+    private void StartAdjust(CertificatePaymentDto payment)
+    {
+        Open(Dialog.Adjust);
+        adjusting = payment;
+        gross = payment.Gross;
+        withholding = payment.Withholding;
+    }
+
+    private void Close() => dialog = Dialog.None;
+
+    private void ForgetPreview() => ratePreview = null;
+
+    private async Task PreviewRateAsync()
+    {
+        dialogError = null;
+        try
+        {
+            ratePreview = await Certificates.PreviewRateChangeAsync(certificate!.Id, rate, date);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            dialogError = ex.Message;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        dialogError = null;
+        var c = certificate!;
+        try
+        {
+            if (dialog == Dialog.Adjust && !await ClosedMonths.ConfirmAsync(adjusting!.PaymentDate))
+                return;
+            if (dialog is Dialog.Liquidate or Dialog.Cancel && !await ClosedMonths.ConfirmAsync(date))
+                return;
+
+            switch (dialog)
+            {
+                case Dialog.Edit:
+                    await Certificates.UpdateAsync(c.Id, edit);
+                    break;
+                case Dialog.Rate:
+                    await Certificates.ChangeRateAsync(c.Id, rate, date, note);
+                    break;
+                case Dialog.Payout:
+                    await Certificates.ChangePayoutAsync(c.Id, payoutMode, accountId);
+                    break;
+                case Dialog.Renew:
+                    await Certificates.RenewAsync(c.Id, months, rate);
+                    break;
+                case Dialog.Liquidate:
+                    await Certificates.LiquidateAsync(c.Id, accountId ?? 0, date);
+                    break;
+                case Dialog.Cancel:
+                    await Certificates.CancelEarlyAsync(c.Id, date, interestPaid, penalty, accountId ?? 0);
+                    break;
+                case Dialog.Adjust:
+                    await Interest.AdjustPaymentAsync(adjusting!.Id, gross, withholding);
+                    break;
+            }
+
+            dialog = Dialog.None;
+            message = "Cambios guardados.";
+            await LoadAsync();
+            await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            dialogError = ex.Message;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        try
+        {
+            await Certificates.DeleteAsync(certificate!.Id);
+            Navigation.NavigateTo("/cuentas");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+    }
+}

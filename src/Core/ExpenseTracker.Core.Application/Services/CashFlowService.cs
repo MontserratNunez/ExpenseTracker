@@ -24,6 +24,7 @@ public class CashFlowService
     private readonly IDebtRepository _debts;
     private readonly CurrencyService _currency;
     private readonly IDateProvider _dateProvider;
+    private readonly CertificateService? _certificates;
 
     public CashFlowService(
         ForecastService forecast,
@@ -34,7 +35,8 @@ public class CashFlowService
         MonthlyLedgerService ledger,
         IDebtRepository debts,
         CurrencyService currency,
-        IDateProvider dateProvider)
+        IDateProvider dateProvider,
+        CertificateService? certificates = null)
     {
         _forecast = forecast;
         _cards = cards;
@@ -45,6 +47,7 @@ public class CashFlowService
         _debts = debts;
         _currency = currency;
         _dateProvider = dateProvider;
+        _certificates = certificates;
     }
 
     public async Task<CashFlowDto> GetAsync()
@@ -69,6 +72,10 @@ public class CashFlowService
         var schedules = debts.Select(d => (Debt: d, Rows: AmortizationCalculator.ForDebt(d, today).Rows)).ToList();
         var registered = await _incomes.ListAsync(i => i.Date > today && i.Date <= to);
 
+        // Interest paid to day-to-day accounts and the money that comes back at a maturity.
+        var certificateCash = _certificates is null ? new() : await _certificates.GetExpectedCashAsync(today.AddDays(1), to);
+        var cashConverter = await _currency.GetConverterAsync(certificateCash.Select(c => c.Currency));
+
         var opening = result.StartBalance;
         for (var start = thisMonth; start <= to; start = start.AddMonths(1))
         {
@@ -80,7 +87,9 @@ public class CashFlowService
                 .Where(e => e.State is OccurrenceState.Scheduled or OccurrenceState.ToConfirm)
                 .Where(e => e.DefaultAccountId is not { } id || !savings.Contains(id))
                 .Sum(e => e.AmountInBase)
-                + registered.Where(i => i.Date >= start && i.Date <= end && !savings.Contains(i.AccountId)).Sum(i => i.AmountInBase);
+                + registered.Where(i => i.Date >= start && i.Date <= end && !savings.Contains(i.AccountId)).Sum(i => i.AmountInBase)
+                + certificateCash.Where(c => c.Date >= start && c.Date <= end && (c.AccountId is not { } paid || !savings.Contains(paid)))
+                    .Sum(c => cashConverter.ToBase(c.Amount, c.Currency, today));
 
             var loans = isCurrent
                 ? (await _ledger.GetMonthAsync(start.Year, start.Month))

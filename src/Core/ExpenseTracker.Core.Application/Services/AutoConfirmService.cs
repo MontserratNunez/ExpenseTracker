@@ -11,14 +11,17 @@ public class AutoConfirmService
     private readonly RecurringExpenseService _expenses;
     private readonly IncomeService _incomes;
     private readonly IDateProvider _dateProvider;
+    private readonly CertificateInterestService? _certificates;
 
     private DateOnly? _lastRun;
 
-    public AutoConfirmService(RecurringExpenseService expenses, IncomeService incomes, IDateProvider dateProvider)
+    public AutoConfirmService(RecurringExpenseService expenses, IncomeService incomes, IDateProvider dateProvider,
+        CertificateInterestService? certificates = null)
     {
         _expenses = expenses;
         _incomes = incomes;
         _dateProvider = dateProvider;
+        _certificates = certificates;
     }
 
     /// <summary>Returns how many occurrences were confirmed (0 when it already ran today).</summary>
@@ -29,6 +32,8 @@ public class AutoConfirmService
             return 0;
 
         var confirmed = await _expenses.AutoConfirmDueAsync() + await _incomes.AutoConfirmDueAsync();
+        if (_certificates is not null)
+            confirmed += await _certificates.ProcessDueAsync();
         _lastRun = today;
         return confirmed;
     }

@@ -1,0 +1,50 @@
+@using ExpenseTracker.Core.Application.DTOs.Certificates
+@using ExpenseTracker.Core.Application.Services
+@using ExpenseTracker.Web.Services
+@inject IServiceProvider Services
+
+@* Maturities within 15 days, certificates waiting for a decision and interest about to arrive. *@
+@foreach (var notice in notices)
+{
+    <InlineAlert Tone="@(notice.Kind == CertificateNoticeKind.InterestSoon ? InlineAlert.AlertTone.Info : InlineAlert.AlertTone.Warning)" Class="mb-4">
+        <AppIcon Name="@(notice.Kind == CertificateNoticeKind.InterestSoon ? Icons.InterestIn : Icons.Certificate)" Size="14" />
+        @switch (notice.Kind)
+        {
+            case CertificateNoticeKind.InterestSoon:
+                <text>@notice.Name paga ~<MoneyText Amount="notice.Amount" Currency="notice.Currency" /> de intereses el @Day(notice.Date).</text>
+                break;
+            case CertificateNoticeKind.MaturesSoon:
+                <text>Tu certificado «@notice.Name» vence el @Day(notice.Date). ¿Renuevas o retiras?</text>
+                break;
+            case CertificateNoticeKind.Matured:
+                <text>Tu certificado «@notice.Name» venció el @Day(notice.Date). ¿Renuevas o retiras?</text>
+                break;
+            default:
+                <text>«@notice.Name» se renovó con la tasa anterior (@($"{notice.Rate:0.00}") %). Confirma la tasa nueva del banco.</text>
+                break;
+        }
+        @(" ")<a href="/cuentas/@notice.AccountId">Ver</a>
+    </InlineAlert>
+}
+
+@code {
+    private List<CertificateNoticeDto> notices = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Optional so that components tested without it still render.
+        if (Services.GetService(typeof(CertificateService)) is not CertificateService certificates)
+            return;
+
+        try
+        {
+            notices = await certificates.GetNoticesAsync();
+        }
+        catch (InvalidOperationException)
+        {
+            // A missing rate must not hide the page.
+        }
+    }
+
+    private static string Day(DateOnly value) => $"{UiLabels.ShortDate(value)} {value.Year}";
+}

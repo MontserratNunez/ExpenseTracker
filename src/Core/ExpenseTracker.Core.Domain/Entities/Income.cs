@@ -36,4 +36,9 @@ public class Income : UserOwnedEntity
 
     /// <summary>Checked against the statement of the bank.</summary>
     public bool IsReconciled { get; set; }
+
+    /// <summary>False for reinvested interest: it is not money to spend, so the plan does not count it.</summary>
+    public bool IncludeInBudget { get; set; } = true;
+
+    public IncomeKind IncomeKind { get; set; } = IncomeKind.OneTime;
 }

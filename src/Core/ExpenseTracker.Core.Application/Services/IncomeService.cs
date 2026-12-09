@@ -231,7 +231,7 @@ public class IncomeService : IIncomeResolver
             row.Other += InBase(parts.Other);
         }
 
-        foreach (var income in await _incomes.ListAsync(i => i.Date >= from && i.Date <= to))
+        foreach (var income in await _incomes.ListAsync(i => i.IncomeKind != IncomeKind.Interest && i.Date >= from && i.Date <= to))
             Add(income.Date, income.DeductionMode is IncomeDeductionMode.Calculated or IncomeDeductionMode.CalculatedEdited ? Parts(income) : null,
                 income.Amount, income.AmountInBase);
 
@@ -240,6 +240,12 @@ public class IncomeService : IIncomeResolver
 
         return months;
     }
+
+    /// <summary>ISR withheld on interest (a single, final payment) in a year or a month, in the base currency.</summary>
+    public async Task<decimal> GetInterestWithholdingAsync(int year, int? month)
+        => (await _incomes.ListAsync(i => i.IncomeKind == IncomeKind.Interest))
+            .Where(i => i.Date.Year == year && (month is null || i.Date.Month == month))
+            .Sum(i => Math.Round(i.IsrAmount * i.ExchangeRateUsed, 2, MidpointRounding.AwayFromZero));
 
     public async Task<IncomeSourceRevision?> GetRevisionAsync(int incomeSourceId, int year, int month)
         => (await LoadSnapshotAsync()).Revision(incomeSourceId, year, month);
@@ -258,7 +264,7 @@ public class IncomeService : IIncomeResolver
     public async Task<List<IncomeDto>> ListAsync(int year, int month)
     {
         var (from, to) = GetMonthRange(year, month);
-        var items = await _incomes.ListAsync(i => i.Date >= from && i.Date <= to);
+        var items = await _incomes.ListAsync(i => i.IncludeInBudget && i.Date >= from && i.Date <= to);
         return items.OrderBy(i => i.Date).ThenBy(i => i.Id).Select(ToDto).ToList();
     }
 
@@ -286,8 +292,7 @@ public class IncomeService : IIncomeResolver
     {
         Validate(input);
 
-        var entity = await _incomes.GetByIdAsync(id)
-            ?? throw new InvalidOperationException("El ingreso no existe.");
+        var entity = await EditableAsync(id);
         var before = entity.Amount;
         await ApplyAsync(entity, input);
         if (input.Deductions is { } parts)
@@ -301,9 +306,16 @@ public class IncomeService : IIncomeResolver
     /// <summary>Deletes it. When it confirmed an occurrence, that occurrence is expected again.</summary>
     public async Task DeleteAsync(int id)
     {
-        var entity = await _incomes.GetByIdAsync(id)
-            ?? throw new InvalidOperationException("El ingreso no existe.");
+        var entity = await EditableAsync(id);
         await _incomes.DeleteAsync(entity);
+    }
+
+    private async Task<Income> EditableAsync(int id)
+    {
+        var entity = await _incomes.GetByIdAsync(id) ?? throw new InvalidOperationException("El ingreso no existe.");
+        if (entity.IncomeKind == IncomeKind.Interest)
+            throw new InvalidOperationException("Es el interés de un certificado: se ajusta desde el certificado.");
+        return entity;
     }
 
     // ---------- Expected incomes ----------
@@ -432,7 +444,7 @@ public class IncomeService : IIncomeResolver
         var (from, to) = GetMonthRange(year, month);
         var result = new MonthlyIncomeDto { Year = year, Month = month };
 
-        foreach (var income in (await _incomes.ListAsync(i => i.Date >= from && i.Date <= to)).OrderBy(i => i.Date).ThenBy(i => i.Id))
+        foreach (var income in (await _incomes.ListAsync(i => i.IncludeInBudget && i.Date >= from && i.Date <= to)).OrderBy(i => i.Date).ThenBy(i => i.Id))
         {
             result.Lines.Add(new IncomeLineDto
             {
@@ -496,7 +508,7 @@ public class IncomeService : IIncomeResolver
         foreach (var expected in await ExpectedAsync(await LoadSnapshotAsync(), from, to))
             result[FirstDay(expected.Date)] += expected.AmountInBase;
 
-        foreach (var income in await _incomes.ListAsync(i => i.Date >= from && i.Date <= to))
+        foreach (var income in await _incomes.ListAsync(i => i.IncludeInBudget && i.Date >= from && i.Date <= to))
             result[FirstDay(income.Date)] += income.AmountInBase;
 
         return result;
@@ -752,6 +764,8 @@ public class IncomeService : IIncomeResolver
         entity.Amount = input.Amount;
         entity.Currency = account.Currency;
         entity.Date = input.Date;
+        if (account.AccountType == AccountType.Certificate)
+            throw new InvalidOperationException("Un certificado no recibe ingresos directos.");
         entity.AccountId = account.Id;
         entity.AmountInBase = await _currency.ConvertToBaseAsync(input.Amount, account.Currency, input.Date);
         entity.ExchangeRateUsed = await _currency.GetRateAsync(account.Currency, input.Date);
@@ -772,6 +786,7 @@ public class IncomeService : IIncomeResolver
 
         entity.IncomeSourceId = sourceId;
         entity.OccurrenceDate = occurrence;
+        entity.IncomeKind = IncomeKind.Salary;
     }
 
     private IncomeSourceDto WithNet(IncomeSourceDto dto, IncomeSnapshot snapshot)

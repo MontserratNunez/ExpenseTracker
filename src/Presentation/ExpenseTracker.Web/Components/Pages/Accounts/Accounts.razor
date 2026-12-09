@@ -1,17 +1,21 @@
 @page "/cuentas"
+@using ExpenseTracker.Web.Services
 @using ExpenseTracker.Core.Application.DTOs.Accounts
 @using ExpenseTracker.Core.Application.Services
 @using ExpenseTracker.Core.Domain.Enums
 @inject AccountService AccountService
 @inject AutoConfirmService AutoConfirm
 @inject CurrencyService CurrencyService
+@inject CertificateService CertificateService
+@inject NavigationManager Navigation
 
 <PageTitle>Cuentas y ahorros · Expense Tracker</PageTitle>
 
 <PageHeader Title="Cuentas y ahorros">
     <Actions>
         <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Transfer" OnClick="StartTransfer"
-                   Disabled="@(loading || ActiveAccounts.Count < 2)">Transferir</AppButton>
+                   Disabled="@(loading || TransferAccounts.Count < 2)">Transferir</AppButton>
+        <AppButton Variant="AppButton.ButtonVariant.Secondary" Icon="@Icons.Certificate" OnClick="StartCertificate" Disabled="@loading">Nuevo certificado</AppButton>
         <AppButton Icon="@Icons.Add" OnClick="StartCreate" Disabled="@loading">Nueva cuenta</AppButton>
     </Actions>
 </PageHeader>
@@ -20,6 +24,7 @@
     El saldo se calcula con tus movimientos. Sacar del cajero o guardar en ahorros es transferir, no gastar. Si no coincide con el banco, usa «Ajustar saldo».
 </FirstVisitHelp>
 <BalanceReviewNotice />
+<CertificateNotices />
 
 <ErrorAlert @bind-Message="error" />
 <SuccessToast Message="@message" />
@@ -34,7 +39,13 @@ else
     {
         <div class="account-summary">
             <StatCard Label="Para el día a día" Amount="summary.Operating" Currency="baseCurrency" Large="true" />
-            <StatCard Label="Ahorros" Amount="summary.Savings" Currency="baseCurrency" Large="true" Tone="StatCard.StatTone.Available" />
+            <StatCard Label="Ahorros" Amount="summary.Savings" Currency="baseCurrency" Large="true" Tone="StatCard.StatTone.Available">
+                @if (certificates.Count > 0)
+                {
+                    <p class="plan-note">De los cuales <MoneyText Amount="certificatesInBase" Currency="baseCurrency" /> en certificados (no disponibles hasta su vencimiento).</p>
+                    <p class="plan-note">Intereses por cobrar: <MoneyText Amount="pendingInterest" Currency="baseCurrency" /> (no se suman).</p>
+                }
+            </StatCard>
             <StatCard Label="Total" Amount="summary.Total" Currency="baseCurrency" Large="true" />
         </div>
     }
@@ -64,6 +75,18 @@ else
                         {
                             <p class="account-card__base">≈ <MoneyText Amount="inBase" Currency="baseCurrency" /></p>
                         }
+                        @if (certificates.FirstOrDefault(c => c.AccountId == a.Id) is { } term)
+                        {
+                            <p class="text-muted">Interés generado <MoneyText Amount="term.AccruedGross" Currency="term.Currency" /></p>
+                            <p class="text-muted">@($"{term.AnnualRate:0.00} %") · @UiLabels.TermName(term.TermMonths) · @(term.PayoutMode == InterestPayoutMode.Reinvest ? "Reinvierte" : "Paga a cuenta")</p>
+                            @if (term.NextPaymentDate is { } next)
+                            {
+                                <p class="text-muted">Próximo pago @UiLabels.ShortDate(next) @next.Year</p>
+                            }
+                            <ProgressBar Percent="term.TermProgressPercent" Label="@($"Plazo de {a.Name}")" />
+                            <p class="text-muted">@term.TermProgressPercent % del plazo · vence @UiLabels.ShortDate(term.MaturityDate) @term.MaturityDate.Year</p>
+                            <Badge Tone="UiLabels.CertificateTone(term.Status)">@UiLabels.CertificateStatusName(term.Status)</Badge>
+                        }
                         <div class="account-card__badges">
                             @if (a.Purpose == AccountPurpose.Savings)
                             {
@@ -83,7 +106,9 @@ else
 
 <AccountForm Visible="showForm" Account="editing" BaseCurrency="baseCurrency" OnSaved="SavedAsync" OnCancel="() => showForm = false" />
 
-<MovementForm Visible="showTransfer" Mode="MovementForm.MovementMode.Transfer" Accounts="ActiveAccounts" BaseCurrency="baseCurrency"
+<CertificateForm Visible="showCertificate" Accounts="accounts" OnSaved="SavedAsync" OnCancel="() => showCertificate = false" />
+
+<MovementForm Visible="showTransfer" Mode="MovementForm.MovementMode.Transfer" Accounts="TransferAccounts" BaseCurrency="baseCurrency"
               OnSaved="SavedAsync" OnCancel="() => showTransfer = false" />
 
 <ConfirmDialog @bind-Visible="confirmDelete" Title="Eliminar cuenta" Message="@($"¿Eliminar la cuenta «{deleting?.Name}»?")"
@@ -106,7 +131,12 @@ else
     private bool confirmDelete;
     private AccountDto? deleting;
 
-    private List<AccountDto> ActiveAccounts => accounts.Where(a => a.IsActive).ToList();
+    private List<AccountDto> TransferAccounts => accounts.Where(a => a.IsActive && a.AccountType != AccountType.Certificate).ToList();
+
+    private bool showCertificate;
+    private List<ExpenseTracker.Core.Application.DTOs.Certificates.CertificateDto> certificates = new();
+    private decimal certificatesInBase;
+    private decimal pendingInterest;
 
     private IEnumerable<AccountGroup> Groups
     {
@@ -118,6 +148,9 @@ else
                 yield return new AccountGroup("accounts-bank", "Cuentas de banco", Icons.BankAccount, bank);
             if (cash.Count > 0)
                 yield return new AccountGroup("accounts-cash", "Efectivo", Icons.Cash, cash);
+            var terms = accounts.Where(a => a.AccountType == AccountType.Certificate).ToList();
+            if (terms.Count > 0)
+                yield return new AccountGroup("accounts-certificates", "Certificados", Icons.Certificate, terms);
         }
     }
 
@@ -135,6 +168,14 @@ else
     {
         baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
         accounts = await AccountService.ListAsync();
+        certificates = await CertificateService.ListAsync();
+        certificatesInBase = accounts.Where(a => a.AccountType == AccountType.Certificate).Sum(a => a.BalanceInBase ?? 0m);
+        pendingInterest = 0m;
+        foreach (var certificate in certificates)
+        {
+            if (accounts.FirstOrDefault(a => a.Id == certificate.AccountId) is { Balance: not 0, BalanceInBase: { } inBase } own)
+                pendingInterest += Math.Round(certificate.AccruedNet * inBase / own.Balance, 2);
+        }
 
         // The totals need rates; a missing one must not hide the accounts.
         try
@@ -148,7 +189,9 @@ else
         }
     }
 
-    private IReadOnlyList<DropdownMenuItem> Menu(AccountDto a) => new[]
+    private IReadOnlyList<DropdownMenuItem> Menu(AccountDto a) => a.AccountType == AccountType.Certificate
+        ? new[] { new DropdownMenuItem("Ver detalle", Icons.Certificate, EventCallback.Factory.Create(this, () => Navigation.NavigateTo($"/cuentas/{a.Id}"))) }
+        : new[]
     {
         new DropdownMenuItem("Editar", Icons.Edit, EventCallback.Factory.Create(this, () => StartEdit(a))),
         new DropdownMenuItem("Eliminar", Icons.Delete, EventCallback.Factory.Create(this, () => AskDelete(a)), danger: true, disabled: a.HasMovements)
@@ -166,6 +209,12 @@ else
         Clear();
         editing = a;
         showForm = true;
+    }
+
+    private void StartCertificate()
+    {
+        Clear();
+        showCertificate = true;
     }
 
     private void StartTransfer()
@@ -198,6 +247,7 @@ else
     {
         showForm = false;
         showTransfer = false;
+        showCertificate = false;
         message = text;
         await RunAsync(LoadAsync);
     }

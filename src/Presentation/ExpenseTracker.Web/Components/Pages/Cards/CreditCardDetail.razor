@@ -227,7 +227,7 @@ else
     private async Task LoadAsync()
     {
         baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
-        activeAccounts = (await AccountService.ListAsync()).Where(a => a.IsActive).ToList();
+        activeAccounts = (await AccountService.ListAsync()).Where(a => a.IsActive && a.AccountType != ExpenseTracker.Core.Domain.Enums.AccountType.Certificate).ToList();
         categories = await CategoryService.ListAsync();
         card = await CardService.GetByIdAsync(Id);
         balanceId ??= card?.Balances.FirstOrDefault()?.Id;

@@ -1,3 +1,4 @@
+using ExpenseTracker.Core.Domain.Enums;
 using ExpenseTracker.Core.Application.DTOs.Accounts;
 using ExpenseTracker.Core.Application.Interfaces;
 using ExpenseTracker.Core.Domain.Entities;
@@ -124,6 +125,8 @@ public class AccountMovementService
         var account = await _accounts.GetByIdAsync(id) ?? throw new InvalidOperationException("La cuenta no existe.");
         if (!account.IsActive)
             throw new InvalidOperationException($"La cuenta «{account.Name}» está desactivada.");
+        if (account.AccountType == AccountType.Certificate)
+            throw new InvalidOperationException("El dinero de un certificado está inmovilizado: usa las acciones del certificado.");
         return account;
     }
 

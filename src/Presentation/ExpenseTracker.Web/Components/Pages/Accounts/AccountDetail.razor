@@ -28,6 +28,12 @@ else
 {
     var account = statement.Account;
 
+    if (account.AccountType == AccountType.Certificate)
+    {
+        <CertificateDetail AccountId="account.Id" OnChanged="ReloadAsync" />
+    }
+    else
+    {
     <PageHeader Title="@account.Name">
         <Actions>
             <AppButton Icon="@Icons.Deposit" OnClick="() => Open(MovementForm.MovementMode.Deposit)" Disabled="@(!account.IsActive)">Depositar</AppButton>
@@ -51,6 +57,8 @@ else
             <Badge Tone="Badge.BadgeTone.Gray">Inactiva</Badge>
         }
     </div>
+
+    }
 
     <div class="account-summary">
         <StatCard Label="Saldo" Amount="account.Balance" Currency="account.Currency" Large="true" Tone="StatCard.StatTone.Available">
@@ -109,7 +117,7 @@ else
                             <span class="sr-only">Saldo: </span><MoneyText Amount="l.BalanceAfter" Currency="account.Currency" />
                         </span>
                         <span class="statement__menu">
-                            @if (l.Kind is StatementKind.TransferIn or StatementKind.TransferOut or StatementKind.Adjustment)
+                            @if (account.AccountType != AccountType.Certificate && l.Kind is StatementKind.TransferIn or StatementKind.TransferOut or StatementKind.Adjustment)
                             {
                                 <DropdownMenu AriaLabel="@($"Acciones del movimiento del {l.Date:d}")" Items="Menu(l)" />
                             }
@@ -160,7 +168,7 @@ else
     private async Task LoadAsync()
     {
         baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
-        activeAccounts = (await AccountService.ListAsync()).Where(a => a.IsActive).ToList();
+        activeAccounts = (await AccountService.ListAsync()).Where(a => a.IsActive && a.AccountType != AccountType.Certificate).ToList();
         try
         {
             statement = await AccountService.GetStatementAsync(Id, filter);
@@ -170,6 +178,8 @@ else
             statement = null;
         }
     }
+
+    private Task ReloadAsync() => RunAsync(LoadAsync);
 
     private static string KindIcon(StatementKind kind) => kind switch
     {

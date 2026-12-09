@@ -334,7 +334,7 @@ else
     {
         baseCurrency = await CurrencyService.GetBaseCurrencyAsync();
         categories = await CategoryService.ListAsync();
-        allAccounts = await AccountService.ListAsync();
+        allAccounts = (await AccountService.ListAsync()).Where(a => a.AccountType != ExpenseTracker.Core.Domain.Enums.AccountType.Certificate).ToList();
         activeAccounts = allAccounts.Where(a => a.IsActive).ToList();
         cards = await CardService.ListAsync();
         data = await ExpenseService.GetMonthAsync(CurrentYear, CurrentMonth);
